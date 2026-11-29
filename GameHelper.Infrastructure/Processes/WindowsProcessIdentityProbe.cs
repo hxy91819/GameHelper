@@ -26,7 +26,7 @@ public sealed class WindowsProcessIdentityProbe : IProcessIdentityProbe
         try
         {
             using var process = Process.GetProcessById(processId);
-            imagePath = WindowsProcessPathResolver.QueryFullProcessImageName(process.Handle);
+            imagePath = WindowsProcessPathResolver.QueryFullProcessImageName(process.SafeHandle);
             return !string.IsNullOrWhiteSpace(imagePath);
         }
         catch (Exception ex)

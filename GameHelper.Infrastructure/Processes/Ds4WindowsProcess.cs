@@ -103,7 +103,7 @@ internal static class Ds4WindowsProcess
             {
                 try
                 {
-                    if (!process.HasExited && process.MainModule?.FileName is { } path
+                    if (!process.HasExited && WindowsProcessPathResolver.QueryExecutablePathWithLimitedAccess(process.Id) is { } path
                         && Path.GetFullPath(path).Equals(Path.GetFullPath(executable), StringComparison.OrdinalIgnoreCase)) return true;
                 }
                 catch (InvalidOperationException) { /* Process exited while being inspected. */ }

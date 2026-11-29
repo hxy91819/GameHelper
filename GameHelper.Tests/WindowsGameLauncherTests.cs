@@ -1,7 +1,12 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using GameHelper.Core.Models;
 using GameHelper.Infrastructure.Processes;
 using GameHelper.Infrastructure.Providers;
 using GameHelper.Infrastructure.Validators;
+using Microsoft.Win32.SafeHandles;
 
 namespace GameHelper.Tests;
 
@@ -72,6 +77,85 @@ public sealed class WindowsGameLauncherTests
         Assert.Throws<ArgumentException>(() => launcher.Start(new() { Target = @"C:\MissingGame.exe" }));
         Assert.Equal(1, stops);
     }
+
+    [WindowsOnlyFact]
+    public void Start_ReusesRunningCompanionWhenModuleEnumerationIsDenied()
+    {
+        var executable = Path.Combine(Path.GetTempPath(), $"gh{Guid.NewGuid():N}"[..12] + ".exe");
+        File.Copy(Path.Combine(Environment.SystemDirectory, "PING.EXE"), executable);
+        try
+        {
+            var start = Ds4WindowsProcess.CreateStartInfo(executable);
+            start.Arguments = "-n 60 127.0.0.1";
+            using var companion = Process.Start(start)!;
+            try
+            {
+                RestrictCompanionAccess(companion);
+                var gameStarted = false;
+                var launcher = new WindowsGameLauncher(Ds4WindowsProcess.EnsureRunning,
+                    _ => gameStarted = true, () => throw new InvalidOperationException("Companion should be reused."));
+                using var identity = WindowsIdentity.GetCurrent();
+                // Even an administrator test host must exercise the child's process ACL.
+                const uint disableMaxPrivilege = 1;
+                if (!CreateRestrictedToken(identity.AccessToken, disableMaxPrivilege, 0, IntPtr.Zero,
+                        0, IntPtr.Zero, 0, IntPtr.Zero, out var token))
+                    throw new Win32Exception();
+                using (token)
+                {
+                    WindowsIdentity.RunImpersonated(token, () =>
+                    {
+                        using var lookup = Process.GetProcessById(companion.Id);
+                        Assert.Equal(5, Assert.Throws<Win32Exception>(() => lookup.MainModule).NativeErrorCode);
+                        launcher.Start(new() { Target = "steam://rungameid/620", Ds4WindowsPath = executable });
+                    });
+                }
+
+                Assert.True(gameStarted);
+                Assert.False(companion.HasExited);
+            }
+            finally
+            {
+                if (!companion.HasExited) companion.Kill();
+                Assert.True(companion.WaitForExit(5000));
+            }
+        }
+        finally { File.Delete(executable); }
+    }
+
+    private static void RestrictCompanionAccess(Process companion)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        // Grant limited query, synchronization and termination, so the test can clean up its child.
+        var descriptor = $"D:P(A;;0x101001;;;{identity.User})";
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptor(descriptor, 1, out var securityDescriptor, out _))
+            throw new Win32Exception();
+        try
+        {
+            const uint daclSecurityInformation = 4;
+            if (!SetKernelObjectSecurity(companion.Handle, daclSecurityInformation, securityDescriptor))
+                throw new Win32Exception();
+        }
+        finally { LocalFree(securityDescriptor); }
+    }
+
+    [DllImport("advapi32.dll", EntryPoint = "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+        CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(
+        string descriptor, uint revision, out IntPtr securityDescriptor, out uint size);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetKernelObjectSecurity(IntPtr handle, uint securityInformation, IntPtr securityDescriptor);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateRestrictedToken(SafeAccessTokenHandle existingToken, uint flags,
+        uint disableSidCount, IntPtr sidsToDisable, uint deletePrivilegeCount, IntPtr privilegesToDelete,
+        uint restrictedSidCount, IntPtr sidsToRestrict, out SafeAccessTokenHandle newToken);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr memory);
 
     [Theory]
     [InlineData(@"C:\Sandbox\DS4Windows.exe", true)]
