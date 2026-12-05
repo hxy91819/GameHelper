@@ -246,7 +246,7 @@ Windows CI 构建整个解决方案，并自动验证隔离后台实例的无控
 
 SQLite 存储内核与[导入／兼容工具](docs/architecture/sqlite-import-tools.md)支撑会话切库和离线降级；六类 Desktop 侧数据已按配置 scope 迁入同一 SQLite；评分行为按 ADR-0004 后续批次接入。
 
-会话历史与在途恢复首次启动校验后自动迁入 SQLite，失败保留原件并沿用旧存储；首个发布周期保留完整 CSV/快照投影，见[会话存储与降级说明](docs/architecture/sqlite-session-storage.md)。
+会话历史与在途恢复首次启动校验后自动迁入 SQLite，失败保留原件并沿用旧存储；首个发布周期保留完整 CSV/快照投影。普通更新只处理变更或需要补齐的文件，离线降级仍做全量校验，见[会话存储与降级说明](docs/architecture/sqlite-session-storage.md)。
 
 统计、档案、年度／季度报告及 sync 直接从 SQLite 一致历史快照读取，输出格式与旧版相同；sync 按数据库标识与历史修订判断更新，上传期间新增会话留待下次，心跳与 checkpoint 不触发上传。兼容投影故障不影响库读取，未激活时保留旧存储行为。
 

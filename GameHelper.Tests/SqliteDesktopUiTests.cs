@@ -22,6 +22,30 @@ public sealed class SqliteDesktopUiTests : IDisposable
     }
 
     [Fact]
+    public async Task UnchangedDraftDoesNotScheduleProjection_RealDesktopSaveProjectsOnlyPendingTargets()
+    {
+        await Seed();
+        await new SqliteLegacyCompatibility(Factory, TimeProvider.System, preserveHistoryKinds: true).ExportAsync();
+        var csv = Path.Combine(Factory.DataDirectory, "playtime.csv");
+        var unrelated = Config + ".desktop-theme.json";
+        File.Delete(csv);
+        File.WriteAllText(unrelated, "external edit");
+
+        var drafts = new LibraryDraftStore(Config);
+        drafts.Read();
+        drafts.Write([]);
+        await DesktopDocumentStore.DrainProjectionsAsync();
+        Assert.False(File.Exists(csv)); // Any pending export would repair the missing, registered file.
+
+        var journal = new LibraryJournalStore(Config);
+        journal.Save("game", new("在玩", null, "new note"));
+        await DesktopDocumentStore.DrainProjectionsAsync();
+        Assert.True(File.Exists(csv));
+        Assert.Contains("new note", File.ReadAllText(Config + ".desktop-journal.json"));
+        Assert.Equal("external edit", File.ReadAllText(unrelated)); // Only a full export verifies existing clean files.
+    }
+
+    [Fact]
     public async Task JournalConflict_KeepsEditorFieldsAndSavedValue_ReopeningReloads()
     {
         await Seed();

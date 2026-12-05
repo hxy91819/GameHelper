@@ -87,7 +87,7 @@ public sealed class SqliteDesktopStore(SqliteConnectionFactory factory, string c
         return items.ToDictionary(i => i.Key, StringComparer.OrdinalIgnoreCase);
     }
 
-    /// <summary>Prepares/validates outside the lock, then changes only edited rows. Conflicts preserve the caller's snapshot.</summary>
+    /// <summary>Changes only edited rows. Returns the original baseline when no write was needed.</summary>
     public DesktopDocumentSnapshot Save(string kind, DesktopDocumentSnapshot baseline, string json)
     {
         _ = Table(kind);
@@ -138,7 +138,8 @@ public sealed class SqliteDesktopStore(SqliteConnectionFactory factory, string c
         Execute(c, tx, "UPDATE storage_meta SET data_revision=$0;", revision);
         Execute(c, tx, """
             INSERT INTO compatibility_exports VALUES($0,$1,0,'','',1)
-            ON CONFLICT(target) DO UPDATE SET dirty=1;
+            ON CONFLICT(target) DO UPDATE SET data_revision=excluded.data_revision,
+                snapshot_revision=excluded.snapshot_revision,dirty=1;
             """, _config + ".desktop-" + kind + ".json", revision);
         Deadline();
         tx.Commit();

@@ -37,9 +37,11 @@ public sealed class SqliteLegacyCompatibilityTests : IDisposable
     {
         await Seed(full: true);
         var trace = new List<string>();
+        ForgetReceipts();
         await Compatibility(trace.Add).ExportAsync();
         foreach (var point in Enumerable.Range(0, trace.Count))
         {
+            ForgetReceipts(); // Exercise the original registration path at every fault point.
             var fault = new FailAt(point);
             await Assert.ThrowsAsync<InjectedFailure>(() => Compatibility(fault.Hit).ExportAsync());
             await Compatibility().ExportAsync();
@@ -69,18 +71,11 @@ public sealed class SqliteLegacyCompatibilityTests : IDisposable
     }
 
     [Fact]
-    public async Task Projection_ConcurrentRevisionChange_RemainsDirtyAndBlocksDowngrade()
+    public async Task Downgrade_ConcurrentGlobalRevisionChange_BlocksArchive()
     {
         await Seed();
-        var changed = false;
-        await Compatibility(name =>
-        {
-            if (changed || !name.StartsWith("projection.replace.after:", StringComparison.Ordinal)) return;
-            changed = true;
-            using var c = Factory.OpenConnection();
-            Execute(c, "UPDATE storage_meta SET data_revision=data_revision+1;");
-        }).ExportAsync();
-        using (var c = Factory.OpenConnection()) Assert.True((long)Scalar(c, "SELECT sum(dirty) FROM compatibility_exports;")! > 0);
+        await Compatibility().ExportAsync();
+        File.WriteAllText(Path.Combine(_directory, "playtime.csv"), "stale");
         await Assert.ThrowsAsync<InvalidDataException>(() => Compatibility(name =>
         {
             if (!name.StartsWith("projection.replace.after:", StringComparison.Ordinal)) return;
@@ -176,10 +171,12 @@ public sealed class SqliteLegacyCompatibilityTests : IDisposable
     {
         await Seed();
         var trace = new List<string>();
+        ForgetReceipts();
         await Compatibility(trace.Add).PrepareDowngradeAsync();
         foreach (var point in Enumerable.Range(0, trace.Count))
         {
             var known = Ids();
+            ForgetReceipts();
             var fault = new FailAt(point);
             await Assert.ThrowsAsync<InjectedFailure>(() => Compatibility(fault.Hit).PrepareDowngradeAsync());
             var receipt = await Compatibility().PrepareDowngradeAsync();
@@ -231,5 +228,10 @@ public sealed class SqliteLegacyCompatibilityTests : IDisposable
     }
     private static object? Scalar(SqliteConnection c, string sql) => SqliteConnectionFactory.Scalar(c, sql);
     private static void Execute(SqliteConnection c, string sql) => SqliteConnectionFactory.Execute(c, sql);
+    private void ForgetReceipts()
+    {
+        using var c = Factory.OpenConnection();
+        Execute(c, "DELETE FROM compatibility_exports;");
+    }
     public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
 }

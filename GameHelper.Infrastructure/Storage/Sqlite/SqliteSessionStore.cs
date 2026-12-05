@@ -208,7 +208,8 @@ public sealed class SqliteSessionStore : IInFlightSessionStore, IPlaytimeSnapsho
             Execute(c, tx, """
                 INSERT INTO compatibility_exports VALUES($0,(SELECT data_revision FROM storage_meta),
                     coalesce((SELECT revision FROM runtime_snapshot),0),'','',1)
-                ON CONFLICT(target) DO UPDATE SET dirty=1;
+                ON CONFLICT(target) DO UPDATE SET data_revision=excluded.data_revision,
+                    snapshot_revision=excluded.snapshot_revision,dirty=1;
                 """, Path.Combine(_factory.DataDirectory, file));
     }
 }

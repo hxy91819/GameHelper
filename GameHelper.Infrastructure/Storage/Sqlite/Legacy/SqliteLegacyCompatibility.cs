@@ -44,7 +44,7 @@ public sealed class SqliteLegacyCompatibility
     }
 
     /// <summary>Runtime requests materialize only dirty, unregistered or missing projection targets.</summary>
-    internal async Task ExportPendingAsync(CancellationToken cancellationToken = default)
+    public async Task ExportPendingAsync(CancellationToken cancellationToken = default)
     {
         using var lease = await SqliteDirectoryLock.AcquireAsync(_factory.DataDirectory, cancellationToken).ConfigureAwait(false);
         ExportUnderLock(cancellationToken, pendingOnly: true);
@@ -205,7 +205,10 @@ public sealed class SqliteLegacyCompatibility
         SqliteLegacyMigration.EnsureSourcesUnchanged(manifest);
         LegacyImportValidation.CompareHistory(LegacyImportValidation.ExpectedHistory(items),
             LegacyImportValidation.ExpectedHistory(LegacyDecoder.Csv(System.Text.Encoding.UTF8.GetString(LegacyDatabaseReader.Csv(LegacyDatabaseReader.History(c, tx), baseline.PreserveHistoryKinds)))), _clock, _configs);
-        Execute(c, tx, "UPDATE storage_meta SET history_revision=history_revision+$0,data_revision=data_revision+1; UPDATE compatibility_exports SET dirty=1;",
+        Execute(c, tx, """
+            UPDATE storage_meta SET history_revision=history_revision+$0,data_revision=data_revision+1;
+            UPDATE compatibility_exports SET dirty=1,data_revision=(SELECT data_revision FROM storage_meta);
+            """,
             rows.Count > baseline.Sessions.Count ? 1 : 0);
         Execute(c, tx, "INSERT INTO migration_state VALUES($0,$1);", appliedName, fingerprint);
         Commit(tx, "reupgrade");
@@ -214,58 +217,123 @@ public sealed class SqliteLegacyCompatibility
     private LegacyProjection ExportUnderLock(CancellationToken token, bool sessionsOnly = false, bool pendingOnly = false)
     {
         LegacyProjection projection;
+        var receipts = new Dictionary<string, ProjectionReceipt?>(StringComparer.OrdinalIgnoreCase);
         using var c = _factory.OpenConnection();
-        using (var tx = c.BeginTransaction(deferred: true)) projection = Capture(c, tx, sessionsOnly, pendingOnly);
-        if (projection.Files.Count == 0) return projection;
-        using (var tx = c.BeginTransaction(deferred: false))
-        {
-            foreach (var (path, bytes) in projection.Files)
-                Execute(c, tx, """
-                    INSERT INTO compatibility_exports VALUES($0,$1,$2,$3,'',1)
-                    ON CONFLICT(target) DO UPDATE SET data_revision=excluded.data_revision,snapshot_revision=excluded.snapshot_revision,
-                        content_hash=excluded.content_hash,failure='',dirty=1;
-                    """, path, projection.DataRevision, projection.SnapshotRevision, bytes is null ? "missing" : Hash(bytes));
-            Commit(tx, "projection.dirty");
-        }
+        using (var tx = c.BeginTransaction(deferred: true)) projection = Capture(c, tx, sessionsOnly, pendingOnly, receipts);
+        var work = new List<ProjectionWork>();
         foreach (var (path, bytes) in projection.Files)
+        {
+            token.ThrowIfCancellationRequested();
+            var receipt = receipts[path];
+            var hash = bytes is null ? "missing" : Hash(bytes);
+            if (AlreadyPublished(path, bytes, hash, receipt)) continue;
+            work.Add(new(path, bytes, hash, receipt?.DataRevision ?? projection.DataRevision,
+                receipt?.SnapshotRevision ?? projection.SnapshotRevision, receipt is { Dirty: true }));
+        }
+        // Register all discovered repairs before replacing the first file. An early file failure
+        // must not hide later clean-but-mismatching targets from the next pending-only pass.
+        var repairs = work.Where(item => !item.WasDirty).ToList();
+        if (repairs.Count > 0)
+        {
+            using var dirty = c.BeginTransaction(deferred: false);
+            foreach (var item in repairs)
+                Execute(c, dirty, """
+                    INSERT INTO compatibility_exports VALUES($0,$1,$2,'','',1)
+                    ON CONFLICT(target) DO UPDATE SET dirty=1 WHERE dirty=0;
+                    """, item.Path, item.DataRevision, item.SnapshotRevision);
+            Commit(dirty, "projection.dirty");
+        }
+        foreach (var (path, bytes, hash, dataRevision, snapshotRevision, _) in work)
         {
             token.ThrowIfCancellationRequested();
             try
             {
                 Hit("projection.replace.before:" + Path.GetFileName(path));
-                if (bytes is null) File.Delete(path);
-                else if (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes)) WriteBytes(path, bytes);
+                if (!FileMatches(path, bytes))
+                {
+                    if (bytes is null) File.Delete(path);
+                    else WriteBytes(path, bytes);
+                }
                 Hit("projection.replace.after:" + Path.GetFileName(path));
+                // Business writes advance the affected target's revisions, not unrelated projections.
                 using var tx = c.BeginTransaction(deferred: false);
                 Execute(c, tx, """
-                    UPDATE compatibility_exports SET dirty=CASE WHEN
-                        (SELECT data_revision FROM storage_meta)=$1 AND coalesce((SELECT revision FROM runtime_snapshot),0)=$2
-                        THEN 0 ELSE 1 END,failure='' WHERE target=$0;
-                    """, path, projection.DataRevision, projection.SnapshotRevision);
+                    UPDATE compatibility_exports SET dirty=0,content_hash=$3,failure=''
+                    WHERE target=$0 AND data_revision=$1 AND snapshot_revision=$2;
+                    """, path, dataRevision, snapshotRevision, hash);
                 Commit(tx, "projection.clean:" + Path.GetFileName(path));
             }
             catch (Exception ex)
             {
-                Execute(c, null, "UPDATE compatibility_exports SET dirty=1,failure=$1 WHERE target=$0;", path, ex.Message);
+                Execute(c, null, """
+                    INSERT INTO compatibility_exports VALUES($0,$1,$2,'',$3,1)
+                    ON CONFLICT(target) DO UPDATE SET dirty=1,failure=excluded.failure;
+                    """, path, dataRevision, snapshotRevision, ex.Message);
                 throw;
             }
         }
         return projection;
     }
 
-    private LegacyProjection Capture(SqliteConnection c, SqliteTransaction tx, bool sessionsOnly = false, bool pendingOnly = false)
+    private sealed record ProjectionReceipt(long DataRevision, long SnapshotRevision, string Hash, bool Dirty);
+    private sealed record ProjectionWork(string Path, byte[]? Bytes, string Hash, long DataRevision, long SnapshotRevision, bool WasDirty);
+
+    private static bool AlreadyPublished(string path, byte[]? bytes, string hash, ProjectionReceipt? receipt)
     {
-        bool Pending(string path) => !pendingOnly || !File.Exists(path) ||
-            Scalar(c, tx, "SELECT dirty FROM compatibility_exports WHERE target=$0;", path) is not long dirty || dirty != 0;
+        if (receipt is not { Dirty: false } || receipt.Hash != hash) return false;
+        try { return FileMatches(path, bytes); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Mark it for retry before the actual file operation reports the failure.
+            return false;
+        }
+    }
+
+    private static bool IsAbsent(string path)
+    {
+        try { _ = File.GetAttributes(path); return false; }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return true; }
+    }
+
+    private static bool MatchesExpectedPresence(string path, ProjectionReceipt receipt)
+    {
+        if (receipt.Hash != "missing") return File.Exists(path);
+        try { return IsAbsent(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Include inaccessible paths so the exporter records the failure, rather than treating them as absent.
+            return false;
+        }
+    }
+
+    private static bool FileMatches(string path, byte[]? bytes) => bytes is null
+        ? IsAbsent(path) : File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes);
+
+    private LegacyProjection Capture(SqliteConnection c, SqliteTransaction tx, bool sessionsOnly = false, bool pendingOnly = false,
+        Dictionary<string, ProjectionReceipt?>? receipts = null)
+    {
+        bool Include(string path)
+        {
+            if (receipts is null) return true;
+            using var command = Command(c, tx, """
+                SELECT data_revision,snapshot_revision,content_hash,dirty FROM compatibility_exports WHERE target=$0;
+                """, path);
+            using var reader = command.ExecuteReader();
+            var receipt = reader.Read() ? new ProjectionReceipt(reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2), reader.GetBoolean(3)) : null;
+            if (pendingOnly && receipt is { Dirty: false } && MatchesExpectedPresence(path, receipt))
+                return false;
+            receipts.Add(path, receipt);
+            return true;
+        }
         var files = new Dictionary<string, byte[]?>(StringComparer.OrdinalIgnoreCase);
         var csv = Path.Combine(_factory.DataDirectory, "playtime.csv");
-        if (Pending(csv))
+        if (Include(csv))
         {
             Hit("projection.capture.history");
             files[csv] = LegacyDatabaseReader.Csv(LegacyDatabaseReader.History(c, tx), _preserveHistoryKinds);
         }
         var inflight = Path.Combine(_factory.DataDirectory, "inflight-sessions.json");
-        if (Pending(inflight))
+        if (Include(inflight))
         {
             var snapshot = LegacyDatabaseReader.Snapshot(c, tx);
             files[inflight] = snapshot is null ? null : LegacyDatabaseReader.SnapshotBytes(snapshot);
@@ -276,7 +344,7 @@ public sealed class SqliteLegacyCompatibility
             foreach (var kind in LegacyDecoder.SideKinds)
             {
                 var path = config + ".desktop-" + kind + ".json";
-                if (Pending(path)) files[path] = LegacyDatabaseReader.Side(c, tx, scope, kind);
+                if (Include(path)) files[path] = LegacyDatabaseReader.Side(c, tx, scope, kind);
             }
         }
         return new(Convert.ToInt64(Scalar(c, tx, "SELECT data_revision FROM storage_meta;")),

@@ -31,7 +31,7 @@ internal static class DesktopDocumentStore
                 {
                     lock (ProjectionGate) { if (!work.Pending) { work.Active = false; return; } work.Pending = false; }
                     try { await new GameHelper.Infrastructure.Storage.Sqlite.Legacy.SqliteLegacyCompatibility(factory,
-                        TimeProvider.System, preserveHistoryKinds: true).ExportAsync(); }
+                        TimeProvider.System, preserveHistoryKinds: true).ExportPendingAsync(); }
                     catch (Exception ex) { System.Diagnostics.Trace.TraceError("Desktop 兼容投影失败：{0}", ex); }
                 }
             });
@@ -122,10 +122,11 @@ internal sealed class DesktopDocument<T>(string? path, Func<T> empty, bool recov
         if (!_read) Read();
         if (_database is not null)
         {
-            try { _baseline = _database.Save(_kind!, _baseline!, JsonSerializer.Serialize(document)); }
+            var baseline = _baseline!;
+            try { _baseline = _database.Save(_kind!, baseline, JsonSerializer.Serialize(document)); }
             catch (Microsoft.Data.Sqlite.SqliteException ex) { throw new IOException("数据库未保存，编辑已保留：" + ex.Message, ex); }
             // Projection failure cannot turn a committed edit into a failed save. Dirty receipt remains for retry.
-            DesktopDocumentStore.RequestProjection();
+            if (!ReferenceEquals(baseline, _baseline)) DesktopDocumentStore.RequestProjection();
         }
         else DesktopDocumentStore.Write(path ?? throw new InvalidOperationException("只读界面不能保存。"), document);
     }
