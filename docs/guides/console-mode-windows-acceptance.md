@@ -2,6 +2,8 @@
 
 给已经在 Windows 上、准备带用户做验收的 Agent。产品行为以 [游戏库](game-library.md)（手柄操作、手柄支持信息、全屏主机模式）、[桌面手柄输入](../architecture/controller-input.md) 和当前 main 的界面文案为准。本文只排步骤和判定，不另定行为。
 
+后台监听性能可另用 [隔离采样与基线](controller-wake-performance.md) 对照，不用停止用户正在运行的实例。
+
 ## 给 Agent 的说明
 
 目标：用户在自己的机器上，用手头的 Xbox、PS4（DS4）、PS5（DualSense）把手柄导航、游戏库标记和全屏主机模式走一遍。你引导，用户操作，你判定并留下可交回的记录。

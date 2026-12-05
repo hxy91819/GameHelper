@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Text.Json;
 using GameHelper.Core.Models;
+using GameHelper.Desktop.Input;
 using GameHelper.Infrastructure.Ipc;
 
 namespace GameHelper.Desktop;
@@ -16,9 +17,7 @@ public partial class App : Application
     private bool _ownsInstance;
     private EventWaitHandle? _consoleActivate;
     private RegisteredWaitHandle? _consoleWait;
-    private Input.TrayControllerWake? _controllerWake;
-    private System.Windows.Threading.DispatcherTimer? _wakeTimer;
-    private Process? _wakeRuntime;
+    private DesktopControllerOwnership? _controllerOwnership;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -36,7 +35,18 @@ public partial class App : Application
                 "GameHelper", "config.yml");
             if (Option(e.Args, "--controller-wake") is { } runtimeId)
             {
-                StartControllerWake(config, int.Parse(runtimeId, System.Globalization.CultureInfo.InvariantCulture));
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                try
+                {
+                    await RunControllerWakeAsync(config, int.Parse(runtimeId, System.Globalization.CultureInfo.InvariantCulture));
+                    Shutdown();
+                }
+                catch (Exception ex)
+                {
+                    try { await File.WriteAllTextAsync(Path.Combine(Path.GetTempPath(), "GameHelper.ControllerWake-error.txt"), ex.ToString()); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                    Shutdown(1); // Runtime supervision retries without interrupting monitoring.
+                }
                 return;
             }
             if (background)
@@ -106,47 +116,67 @@ public partial class App : Application
         }
     }
 
-    private void StartControllerWake(string config, int runtimeId)
+    private async Task RunControllerWakeAsync(string config, int runtimeId)
     {
-        ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        _wakeRuntime = Process.GetProcessById(runtimeId);
-        var name = @"Local\" + GameLibraryPipe.NameFor(config) + ".Desktop";
-        _controllerWake = new(() => new Input.SdlControllerSource(), () =>
+        using var runtime = Process.GetProcessById(runtimeId);
+        using var stop = new CancellationTokenSource();
+        var name = DesktopInstanceName(config);
+        using var listener = new TrayControllerWake(() => new SdlControllerSource(chordOnly: true), () =>
         {
+            // The desktop can appear during the SDL read. Do not re-play that same chord into it.
+            if (LibraryExists(name)) return;
             var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
             start.ArgumentList.Add("--config"); start.ArgumentList.Add(config);
             start.ArgumentList.Add("--console-mode");
             using var process = Process.Start(start);
         });
-        _wakeTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
-        _wakeTimer.Tick += (_, _) =>
+        var runtimeExit = CancelWhenRuntimeExitsAsync(runtime, stop);
+        try
         {
-            try
+            // Stay on the dispatcher for SDL. While the library owns input there is no timer.
+            while (!stop.IsCancellationRequested)
             {
-                if (_wakeRuntime.HasExited) { Shutdown(); return; }
-                // The normal UI owns the global chord as soon as it claims its mutex.
-                var open = Mutex.TryOpenExisting(name, out var library);
-                library?.Dispose();
-                _controllerWake.Poll(open);
+                var delay = listener.Poll(LibraryExists(name));
+                if (delay is { } interval) await Task.Delay(interval, stop.Token);
+                else if (!await DesktopControllerOwnership.WaitForReleaseAsync(name, stop.Token))
+                    // A library may be claiming its signal, or an older UI may not provide one.
+                    await Task.Delay(TimeSpan.FromMilliseconds(250), stop.Token);
             }
-            catch (Exception ex)
-            {
-                File.WriteAllText(Path.Combine(Path.GetTempPath(), "GameHelper.ControllerWake-error.txt"), ex.ToString());
-                Shutdown(1); // Runtime supervision retries; monitoring remains available.
-            }
-        };
-        _wakeTimer.Start();
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        finally
+        {
+            await stop.CancelAsync();
+            await runtimeExit;
+        }
+    }
+
+    private static async Task CancelWhenRuntimeExitsAsync(Process runtime, CancellationTokenSource stop)
+    {
+        try { await runtime.WaitForExitAsync(stop.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        finally { await stop.CancelAsync().ConfigureAwait(false); }
+    }
+
+    private static string DesktopInstanceName(string config) => @"Local\" + GameLibraryPipe.NameFor(config) + ".Desktop";
+
+    private static bool LibraryExists(string name)
+    {
+        var open = Mutex.TryOpenExisting(name, out var library);
+        library?.Dispose();
+        return open;
     }
 
     private bool ClaimInstance(string config, bool activate, bool console = false)
     {
-        var name = @"Local\" + GameLibraryPipe.NameFor(config) + ".Desktop";
+        var name = DesktopInstanceName(config);
         _activate = new EventWaitHandle(false, EventResetMode.AutoReset, name + ".Activate");
         _consoleActivate = new EventWaitHandle(false, EventResetMode.AutoReset, name + ".ConsoleMode");
         _instance = new Mutex(false, name);
         try { _ownsInstance = _instance.WaitOne(0); }
         catch (AbandonedMutexException) { _ownsInstance = true; }
         if (!_ownsInstance) { if (activate) { if (console) _consoleActivate.Set(); else _activate.Set(); } return false; }
+        _controllerOwnership = DesktopControllerOwnership.Claim(name);
         _consoleWait = ThreadPool.RegisterWaitForSingleObject(_consoleActivate, (_, _) => Dispatcher.InvokeAsync(() => (MainWindow as MainWindow)?.OpenConsoleMode()), null, Timeout.Infinite, false);
         _activationWait = ThreadPool.RegisterWaitForSingleObject(_activate, (_, _) =>
         {
@@ -168,14 +198,12 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        _wakeTimer?.Stop();
-        try { _controllerWake?.Dispose(); } catch { /* Continue releasing application resources. */ }
-        _wakeRuntime?.Dispose();
         _consoleWait?.Unregister(null); _consoleActivate?.Dispose();
         _activationWait?.Unregister(null);
         _activate?.Dispose();
         if (_ownsInstance) _instance?.ReleaseMutex();
         _instance?.Dispose();
+        _controllerOwnership?.Dispose();
         base.OnExit(e);
     }
 

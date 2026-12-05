@@ -17,14 +17,12 @@ public sealed class ControllerNavigation(IControllerSource source, TimeProvider 
     private long? _idleSince;
     private Dictionary<uint, ControllerAction> _lastDevices = new();
     private readonly Dictionary<uint, ControllerAction> _triggerStates = new();
-    private readonly Dictionary<uint, ControllerAction> _globalPrevious = new();
-    private readonly HashSet<uint> _globalArmed = new();
-    private bool _globalConsumed;
+    private readonly GlobalControllerChord _globalChord = new();
     public ControllerKind DeviceKind { get; private set; }
     public IReadOnlyList<ControllerAction> Poll(bool foreground, bool globalModeChord = false)
     {
         var devices = source.Read();
-        var globalToggle = globalModeChord && ReadGlobalChord(devices);
+        var globalToggle = globalModeChord && _globalChord.Read(devices);
         var now = clock.GetTimestamp();
         foreach (var id in _triggerStates.Keys.Except(devices.Select(device => device.Id)).ToArray()) _triggerStates.Remove(id);
         var states = devices.ToDictionary(d => d.Id, MapWithTriggers);
@@ -53,7 +51,7 @@ public sealed class ControllerNavigation(IControllerSource source, TimeProvider 
         _lastDevices = states;
         DeviceKind = device?.Kind ?? ControllerKind.Unknown;
         var buttons = device is null ? ControllerAction.None : states[device.Id];
-        if (globalModeChord && (globalToggle || _globalConsumed))
+        if (globalModeChord && (globalToggle || _globalChord.Consumed))
         {
             _armed = false; _menuPending = _modeChordConsumed = false; _previous = buttons;
             return globalToggle ? [ControllerAction.ToggleConsoleMode] : [];
@@ -87,25 +85,6 @@ public sealed class ControllerNavigation(IControllerSource source, TimeProvider 
         _previous = buttons;
         return Enum.GetValues<ControllerAction>().Where(a => a != 0 && (pressed & a) != 0).ToArray();
     }
-    private bool ReadGlobalChord(IReadOnlyList<ControllerState> devices)
-    {
-        const ControllerAction chord = ControllerAction.ModeModifier | ControllerAction.Menu;
-        foreach (var id in _globalPrevious.Keys.Except(devices.Select(d => d.Id)).ToArray())
-        { _globalPrevious.Remove(id); _globalArmed.Remove(id); }
-        var toggle = false;
-        foreach (var device in devices)
-        {
-            var keys = device.Buttons & chord;
-            if (keys == 0) _globalArmed.Add(device.Id);
-            if (!_globalConsumed && !toggle && _globalArmed.Contains(device.Id) &&
-                _globalPrevious.TryGetValue(device.Id, out var previous) && keys == chord && keys != previous)
-                toggle = true;
-            _globalPrevious[device.Id] = keys;
-        }
-        if (toggle) _globalConsumed = true;
-        else if (devices.All(d => (d.Buttons & chord) == 0)) _globalConsumed = false;
-        return toggle;
-    }
     private ControllerAction MapWithTriggers(ControllerState state)
     {
         var held = _triggerStates.GetValueOrDefault(state.Id);
@@ -126,5 +105,34 @@ public sealed class ControllerNavigation(IControllerSource source, TimeProvider 
         return buttons | (Math.Abs((int)state.X) > Math.Abs((int)state.Y)
             ? state.X < 0 ? ControllerAction.Left : ControllerAction.Right
             : state.Y < 0 ? ControllerAction.Up : ControllerAction.Down);
+    }
+}
+
+/// <summary>Recognizes the same per-device chord in both the tray broker and the foreground UI.</summary>
+internal sealed class GlobalControllerChord
+{
+    private const ControllerAction Chord = ControllerAction.ModeModifier | ControllerAction.Menu;
+    private readonly Dictionary<uint, ControllerAction> _previous = new();
+    private readonly HashSet<uint> _armed = new();
+    internal bool Consumed { get; private set; }
+
+    internal bool Read(IReadOnlyList<ControllerState> devices)
+    {
+        foreach (var id in _previous.Keys.Except(devices.Select(d => d.Id)).ToArray())
+        { _previous.Remove(id); _armed.Remove(id); }
+        var toggle = false;
+        var held = false;
+        foreach (var device in devices)
+        {
+            var keys = device.Buttons & Chord;
+            held |= keys != 0;
+            if (keys == 0) _armed.Add(device.Id);
+            if (!Consumed && !toggle && _armed.Contains(device.Id) &&
+                _previous.TryGetValue(device.Id, out var previous) && keys == Chord && keys != previous)
+                toggle = true;
+            _previous[device.Id] = keys;
+        }
+        Consumed = toggle || (Consumed && held);
+        return toggle;
     }
 }

@@ -1,12 +1,14 @@
 # 桌面手柄输入
 
-输入仅属于 Desktop，不进入监控运行时。SdlControllerSource 在 WPF Dispatcher 上初始化、泵事件、枚举/关闭热插拔设备并释放 SDL 子系统；16ms DispatcherTimer 不引入后台共享状态。窗口失焦或最小化时停止 timer、逐个关闭设备并退出 SDL Gamepad；主窗口或所属 WPF 弹窗激活后重建输入源与导航状态，首帧重新 armed。清理步骤独立 best effort，失败也清空字段；不在游戏运行期间持有手柄。ControllerNavigation 通过 IControllerSource 与 TimeProvider 解耦，负责轴映射、单设备仲裁、边沿及重复节奏（当前设备空闲至少 500ms 才允许另一已连接设备的新按下接管，冷却期镜像边沿被消费，不延后重放；接管以候选设备上一帧为基线，不重放旧确认键）。MainWindow.Controller 将语义操作交给现有选中项、LaunchFromPoster 和弹窗，不创建另一套启动流程。
+输入仅属于 Desktop，不进入监控运行时。SdlControllerSource 在 WPF Dispatcher 上初始化、泵事件、枚举/关闭热插拔设备并释放 SDL 子系统。可见的桌面库或主机模式每 16 ms 采样；失焦或最小化只保留组合键，不转发普通导航，隐藏或关闭窗口则释放输入源。清理步骤独立 best effort，失败也清空字段。ControllerNavigation 通过 IControllerSource 与 TimeProvider 解耦，负责轴映射、单设备仲裁、边沿及重复节奏（当前设备空闲至少 500ms 才允许另一已连接设备的新按下接管，冷却期镜像边沿被消费，不延后重放；接管以候选设备上一帧为基线，不重放旧确认键）。MainWindow.Controller 将语义操作交给现有选中项、LaunchFromPoster 和弹窗，不创建另一套启动流程。
 
 GameHelper.Input.Tests 链接纯逻辑源文件，net8.0 可在 Linux 运行；Windows 集成由现有 solution CI 检查。类型区分 Unknown/Xbox/PlayStation，供后续 glyph 使用。库加载失败时保留键鼠功能并显示状态。
 
-桌面库与主机模式共用 `View/Back + Menu/Start`（PlayStation 为 `Share/Create + Options`）切换入口；SDL Back 映射为专用 ModeModifier，与 B/○ 的 Back 导航动作分开。两键可任意顺序按下，只有同一仲裁设备能形成组合；组合优先于其他动作，仅发一次 ToggleConsoleMode，两键全部松开后才允许下次触发。单独 Menu/Start 改为松开时触发原菜单，避免先按 Menu 再按 View 时误开菜单。窗口切换后仍使用原有 neutral arming，不重放手中尚未松开的组合。桌面自有模态弹窗中先用 B/○ 返回，不切换窗口。
+桌面库与主机模式共用 `View/Back + Menu/Start`（PlayStation 为 `Share/Create + Options`）切换入口；SDL Back 映射为专用 ModeModifier，与 B/○ 的 Back 导航动作分开。两键可任意顺序按下，但必须来自同一设备；组合优先于其他动作，仅发一次 ToggleConsoleMode，两键全部松开后才允许下次触发。单独 Menu/Start 改为松开时触发原菜单，避免先按 Menu 再按 View 时误开菜单。窗口切换后仍使用原有 neutral arming，不重放手中尚未松开的组合。桌面自有模态弹窗中先用 B/○ 返回，不切换窗口。
 
-组合键仅在 GameHelper 前台有效；不注册全局热键、不在后台轮询，也不能从游戏或其他软件直接唤起 GameHelper。失焦和最小化仍由 WindowControllerInput 停泵并关闭 SDL 设备，组合识别不改变原有释放边界。
+托盘监控运行时监督一个无窗口 WPF 监听器。仅托盘驻留时，它在 Dispatcher 上用相同的 GlobalControllerChord 状态机，只读组合键对应的两个按钮；已有手柄时每 50 ms 采样，无可用手柄时每 250 ms 发现设备。后台不注册系统热键、不转发其他手柄输入。新设备须松开组合键才能触发，避免热插拔或所有权切换后重放。
+
+真实游戏库在拿到单实例互斥后另外持有一个输入所有权信号。监听器在下一次采样发现库已打开时释放 SDL，然后等待该信号正常释放或被 Windows 判为弃置（例如库被强杀）。同版本的库打开时不跑定时采样，新旧版本短暂交叠时仅低频检查无信号的旧库。信号由库创建，监听器只等待它，不抢占单实例互斥。监听器异步等待宿主进程退出，不定时探测 PID。
 
 SDL LeftTrigger/RightTrigger 轴映射为独立的 PreviousShelfPage/NextShelfPage，主机主页消费，桌面忽略；L1/R1 的 PreviousPage/NextPage 仍是页签。扳机按设备记录滞回状态（16000 按下、低于 8000 释放），断连清除，只发新边沿，不参与方向连发；仲裁与失焦 neutral arming 同时覆盖扳机。主机用实际 ScrollContentPresenter 宽度及卡片容器宽计算一屏数量，再滚动一屏并保证选中项可见，不把可能以条目计量的 ScrollViewer.ViewportWidth 当作像素。
 

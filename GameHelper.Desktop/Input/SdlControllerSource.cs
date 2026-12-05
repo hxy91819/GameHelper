@@ -6,9 +6,11 @@ namespace GameHelper.Desktop.Input;
 internal sealed class SdlControllerSource : IControllerSource
 {
     private readonly Dictionary<uint, IntPtr> _handles = new();
+    private readonly bool _chordOnly;
     private bool _initialized;
-    public SdlControllerSource()
+    public SdlControllerSource(bool chordOnly = false)
     {
+        _chordOnly = chordOnly;
         if (!SDL.SetHintWithPriority("SDL_JOYSTICK_ENHANCED_REPORTS", "0", SDL.HintPriority.Override))
             throw new InvalidOperationException("无法禁用 SDL 手柄增强报告，已取消初始化：" + SDL.GetError());
         // WPF owns foreground gating; SDL has no window of its own.
@@ -24,6 +26,13 @@ internal sealed class SdlControllerSource : IControllerSource
         foreach (var id in _handles.Keys.Except(ids).ToArray()) { SDL.CloseGamepad(_handles[id]); _handles.Remove(id); }
         foreach (var id in ids)
             if (!_handles.ContainsKey(id)) { var handle = SDL.OpenGamepad(id); if (handle != IntPtr.Zero) _handles.Add(id, handle); }
+        if (_handles.Count == 0) return [];
+        if (_chordOnly)
+        {
+            return _handles.Select(pair => new ControllerState(pair.Key, ControllerKind.Unknown,
+                (SDL.GetGamepadButton(pair.Value, SDL.GamepadButton.Back) ? ControllerAction.ModeModifier : ControllerAction.None) |
+                (SDL.GetGamepadButton(pair.Value, SDL.GamepadButton.Start) ? ControllerAction.Menu : ControllerAction.None))).ToArray();
+        }
         return _handles.Select(pair =>
         {
             var h = pair.Value;
