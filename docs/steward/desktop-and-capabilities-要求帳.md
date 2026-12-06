@@ -35,6 +35,8 @@
 
 2026-12-06 [后续性能优化 #46](https://github.com/hxy91819/GameHelper/issues/46)：`dotnet build GameHelper.sln` 0 错误。在隔离数据目录中对新发布产物执行 `dotnet test GameHelper.sln`，1,436 通过、6 项可选用例跳过。`verify-on-machine.ps1 -SkipDeploy -VerifyRuntime` 通过隔离 ETW、库 IPC、两次强杀续算及离线降级检查。独立复审通过，`verify-on-machine.ps1 -SkipVerify -Restart` 原子部署并启动无控制台后台，权限、数据目录、ETW、库 IPC 检查均通过。ETW/SQLite 探针未修改生产逻辑。
 
+首轮 Windows CI 的托管子进程用例通过行为断言，但测试目录删除时守护程序映像仍被 Windows 锁定。清理改为对真实删除操作作有界重试，超时仍失败。不改生产行为，也不跳过进程树断言。[首次 CI](https://github.com/hxy91819/GameHelper/actions/runs/47642975167)
+
 2026-11-09 海报部署验收备注：部署脚本日志输出 `Deploy complete`，外层包装进程因继承句柄未释放被结束并返回 -1；独立健康探针、无控制台探针与库 IPC 均通过，父线程再核实 PID 12612 的部署路径、无控制台与 IPC 就绪。部署按先部署后提交策略执行，manifest 保留部署前 HEAD 5455793 和当时 dirty files；功能最终提交为 5309645，无关 dirty files 仅为存档技能与文档，未混入其他产品代码。
 
 同次只读检查还观察到计时异常：旧日志对仍在运行的 ACShadows PID 22656 记过 `Reconciling missing process stop`，22:41 会话按 0 秒关闭；新运行时随后以 `Via=path-hint, Own=False` 重新接管，IPC 起点为 23:07。异常发生在旧运行时，根因尚未定位，本次仅记录证据，未改游戏进程、设置或历史数据。证据位于本机 `C:/Users/Administrator/.bb/thread-storage/thr_263gxu3yuw/layout-verify/runtime-after-deploy.log` 和 `final-ipc-summary.json`，不将其归因于海报改动或宣称已修复。

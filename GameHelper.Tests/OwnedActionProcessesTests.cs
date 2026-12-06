@@ -137,6 +137,15 @@ public sealed class OwnedActionProcessesTests : IDisposable
         foreach (var pid in _pids.Distinct())
             try { using var process = Process.GetProcessById(pid); if (!process.HasExited) { process.Kill(true); process.WaitForExit(5000); } } catch (ArgumentException) { }
         Assert.True(SpinWait.SpinUntil(() => KeeperCount() == 0, TimeSpan.FromSeconds(8)), "Empty keeper did not exit");
-        Directory.Delete(_root, true);
+        // Process enumeration can stop seeing the keeper before Windows releases its image.
+        // Wait for the actual resource boundary and still fail if the directory stays locked.
+        var release = Stopwatch.StartNew();
+        while (true)
+        {
+            try { Directory.Delete(_root, true); return; }
+            catch (DirectoryNotFoundException) { return; }
+            catch (Exception ex) when ((ex is UnauthorizedAccessException or IOException) && release.Elapsed < TimeSpan.FromSeconds(8))
+            { Thread.Sleep(50); }
+        }
     }
 }
