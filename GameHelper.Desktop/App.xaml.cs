@@ -5,6 +5,7 @@ using System.Text.Json;
 using GameHelper.Core.Models;
 using GameHelper.Desktop.Input;
 using GameHelper.Infrastructure.Ipc;
+using GameHelper.Infrastructure.Notifications;
 
 namespace GameHelper.Desktop;
 
@@ -22,6 +23,12 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args.FirstOrDefault() == BreakOverlayRequest.Command)
+        {
+            if (BreakOverlayRequest.TryParse(e.Args, out var reminder)) BreakOverlayWindow.Present(this, reminder);
+            else Shutdown(1);
+            return;
+        }
         string? snapshot = null;
         string? check = null;
         var background = e.Args.Contains("--background", StringComparer.Ordinal);

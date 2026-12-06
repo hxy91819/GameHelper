@@ -8,6 +8,7 @@ public sealed record BreakReminderSettings
     public int BreakMinutes { get; init; } = 5;
     public int RepeatMinutes { get; init; } = 10;
     public bool Sound { get; init; } = true;
+    public bool UseSystemNotification { get; init; }
 
     /// <summary>Rejects invalid durations without silently replacing user configuration.</summary>
     public void Validate()

@@ -116,6 +116,8 @@ internal static class YamlConfigCodec
         return Configure(new SerializerBuilder())
             .WithAttributeOverride(typeof(MonitorModeSettings), nameof(MonitorModeSettings.Displays), new YamlMemberAttribute
             { Alias = "displays", DefaultValuesHandling = DefaultValuesHandling.OmitEmptyCollections | DefaultValuesHandling.OmitNull })
+            .WithAttributeOverride(typeof(BreakReminderSettings), nameof(BreakReminderSettings.UseSystemNotification), new YamlMemberAttribute
+            { Alias = "useSystemNotification", DefaultValuesHandling = DefaultValuesHandling.OmitDefaults })
             .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull)
             .WithIndentedSequences().WithNewLine("\n").Build().Serialize(stored);
     }

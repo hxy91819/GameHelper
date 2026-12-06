@@ -16,7 +16,7 @@ public sealed class BreakReminderConfigurationTests : IDisposable
     public void ConfigurationChanges_PreserveReminderAlongsideCatalogStartupAndSpeed()
     {
         IGameConfiguration provider = new YamlConfigProvider(Path.Combine(_directory, "config.yml"));
-        var settings = new BreakReminderSettings { Enabled = true, PlayMinutes = 30, BreakMinutes = 6, RepeatMinutes = 8, Sound = false };
+        var settings = new BreakReminderSettings { Enabled = true, PlayMinutes = 30, BreakMinutes = 6, RepeatMinutes = 8, Sound = false, UseSystemNotification = true };
         provider.Change(config =>
         {
             config.BreakReminder = settings;
@@ -55,6 +55,7 @@ public sealed class BreakReminderConfigurationTests : IDisposable
     [InlineData("repeatMinutes", "2147483648")]
     [InlineData("enabled", "yes")]
     [InlineData("sound", "[]")]
+    [InlineData("useSystemNotification", "toast")]
     public void Validator_InvalidReminderField_ReportsErrorWithoutGamesSection(string field, string value)
     {
         var path = Path.Combine(_directory, "config.yml");

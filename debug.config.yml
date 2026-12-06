@@ -25,6 +25,7 @@ breakReminder:
   breakMinutes: 5
   repeatMinutes: 10
   sound: true
+  # useSystemNotification: true  # 改用 Windows 系统通知，默认显示游戏内浮层
 # 显示器预设自动切换默认关闭；完整规则见 docs/guides/monitor-mode.md。
 # 每台设备必须单独绑定与录制配方；旧顶层配方仅作待绑定模板，不自动执行。
 # 只按绑定设备自己的 HDR 状态暂停；未配置电视不会执行预设。

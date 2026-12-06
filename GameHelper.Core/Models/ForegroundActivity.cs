@@ -6,7 +6,8 @@ public sealed record ForegroundActivity(
     ProcessEventInfo? Process = null,
     long? ProcessStartTicks = null,
     bool IsAway = false,
-    TimeSpan SuspendedFor = default)
+    TimeSpan SuspendedFor = default,
+    nint WindowHandle = default)
 {
     public static ForegroundActivity Unavailable { get; } = new(false);
     public static ForegroundActivity Away { get; } = new(true, IsAway: true);

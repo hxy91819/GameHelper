@@ -12,6 +12,7 @@
     <PackageReference Include="SDL3-CS.Windows" Version="3.4.18.1" />
     <Resource Include="Assets/gamehelper-logo.png" />
     <Resource Include="Assets/gamehelper.ico" />
+    <None Update="Assets/break-chime.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../GameHelper.Infrastructure/GameHelper.Infrastructure.csproj" />
   </ItemGroup>
 </Project>

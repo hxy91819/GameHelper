@@ -1,12 +1,11 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using GameHelper.Core.Abstractions;
 using Microsoft.Extensions.Logging;
 
 namespace GameHelper.Infrastructure.Notifications;
 
 /// <summary>Native system notifications with transient tray icons, usable without Windows App SDK registration.</summary>
-public sealed class WindowsBreakReminderNotifier : IBreakReminderNotifier
+public sealed class WindowsBreakReminderNotifier : IDisposable
 {
     private const uint CallbackMessage = 0x8001;
     private const uint ShowMessage = 0x8002;

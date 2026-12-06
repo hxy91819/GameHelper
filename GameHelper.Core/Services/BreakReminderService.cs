@@ -194,7 +194,8 @@ public sealed class BreakReminderService : IBreakReminderService
                         _nextReminder = _playtime + TimeSpan.FromMinutes(_settings.RepeatMinutes);
                         try
                         {
-                            _notifier.Show(_playtime, _settings.BreakMinutes, _settings.Sound);
+                            _notifier.Show(new(_playtime, _settings.BreakMinutes, _settings.Sound,
+                                _settings.UseSystemNotification, activity.WindowHandle, activity.Process?.ProcessId ?? 0));
                             _logger.LogInformation("Break reminder submitted after {Minutes} foreground-game minutes; suggested break {BreakMinutes} minutes",
                                 (long)_playtime.TotalMinutes, _settings.BreakMinutes);
                         }

@@ -8,6 +8,21 @@ namespace GameHelper.Tests;
 public sealed class BreakReminderServiceTests
 {
     [Fact]
+    public void ReminderUsesCurrentForegroundWindowAndConfiguredPresentation()
+    {
+        using var test = new Harness(start: false);
+        test.Configuration.BreakReminder = new() { Enabled = true, PlayMinutes = 1, UseSystemNotification = true };
+        test.Service.Start(test.Configuration);
+        test.Clock.AdvanceSeconds(59);
+        test.SetActivity(Harness.Game with { WindowHandle = (nint)123 });
+        test.Clock.AdvanceSeconds(1);
+        var notice = Assert.Single(test.Notifier.Messages);
+        Assert.Equal((nint)123, notice.GameWindow);
+        Assert.Equal(1, notice.GameProcessId);
+        Assert.True(notice.UseSystemNotification);
+    }
+
+    [Fact]
     public void ForegroundGame_FirstReminderAt40Minutes_ThenEvery10Minutes()
     {
         using var test = new Harness();
@@ -374,14 +389,14 @@ public sealed class BreakReminderServiceTests
 
     private sealed class Notifier : IBreakReminderNotifier
     {
-        public List<(TimeSpan Playtime, int BreakMinutes, bool Sound)> Messages { get; } = new();
+        public List<BreakReminderNotice> Messages { get; } = new();
         public int Attempts { get; private set; }
         public bool Throws { get; set; }
-        public void Show(TimeSpan playtime, int breakMinutes, bool sound)
+        public void Show(BreakReminderNotice notice)
         {
             Attempts++;
             if (Throws) throw new InvalidOperationException("notification failed");
-            Messages.Add((playtime, breakMinutes, sound));
+            Messages.Add(notice);
         }
         public int Clears { get; private set; }
         public void Clear() => Clears++;

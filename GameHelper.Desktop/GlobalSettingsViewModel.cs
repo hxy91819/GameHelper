@@ -17,7 +17,7 @@ public sealed class GlobalSettingsViewModel
         ConsoleModeOnLibraryOpen = snapshot.ConsoleModeOnLibraryOpen;
         var reminder = snapshot.BreakReminder ?? new();
         ReminderEnabled = reminder.Enabled; PlayMinutes = reminder.PlayMinutes; BreakMinutes = reminder.BreakMinutes;
-        RepeatMinutes = reminder.RepeatMinutes; Sound = reminder.Sound;
+        RepeatMinutes = reminder.RepeatMinutes; Sound = reminder.Sound; UseSystemNotification = reminder.UseSystemNotification;
         MonitorMode = snapshot.MonitorMode is null ? new() : JsonSerializer.Deserialize<MonitorModeSettings>(JsonSerializer.Serialize(snapshot.MonitorMode))!;
         MonitorDevices = snapshot.DisplaysAvailable ? snapshot.Displays.Where(display => !string.IsNullOrWhiteSpace(display.DevicePath)).ToList() : [];
         MonitorProfiles = new(MonitorMode.Displays.Select(profile => new MonitorModeProfileChoice(profile, snapshot.Displays)));
@@ -39,6 +39,7 @@ public sealed class GlobalSettingsViewModel
     public int BreakMinutes { get; set; }
     public int RepeatMinutes { get; set; }
     public bool Sound { get; set; }
+    public bool UseSystemNotification { get; set; }
     public MonitorModeSettings MonitorMode { get; }
     public IReadOnlyList<HdrDisplayInfo> MonitorDevices { get; }
     public HdrDisplayInfo? SelectedMonitorDevice { get; set; }
@@ -106,7 +107,7 @@ public sealed class GlobalSettingsViewModel
             ProcessMonitorType = ProcessMonitorType, LaunchOnSystemStartup = LaunchOnSystemStartup, ConsoleModeOnLibraryOpen = ConsoleModeOnLibraryOpen,
             Hdr = new HdrSettings { AllowedDisplays = allowed, DisabledDisplays = disabled },
             BreakReminder = new BreakReminderSettings { Enabled = ReminderEnabled, PlayMinutes = PlayMinutes,
-                BreakMinutes = BreakMinutes, RepeatMinutes = RepeatMinutes, Sound = Sound },
+                BreakMinutes = BreakMinutes, RepeatMinutes = RepeatMinutes, Sound = Sound, UseSystemNotification = UseSystemNotification },
             MonitorMode = MonitorMode, CheatEngine = new CheatEngineSettings
             {
                 Executable = CheatEnginePath.Trim(), SpeedHotkeys = SpeedHotkey.ParseLines(DefaultSpeedHotkeys)

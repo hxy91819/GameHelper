@@ -132,7 +132,7 @@ public static class ConsoleHostBootstrapper
         services.AddSingleton<IInFlightSessionStore>(sp => sp.GetRequiredService<SessionStorage>().InFlight);
         services.AddSingleton<IGameSpeedController, CheatEngineSpeedController>();
         services.AddSingleton<IForegroundActivityProvider, WindowsForegroundActivityProvider>();
-        services.AddSingleton<IBreakReminderNotifier, WindowsBreakReminderNotifier>();
+        services.AddSingleton<IBreakReminderNotifier, DesktopBreakReminderNotifier>();
         services.AddSingleton<IBreakReminderService, BreakReminderService>();
         services.AddSingleton<IAutoStartManager>(sp =>
         {

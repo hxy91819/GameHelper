@@ -25,7 +25,8 @@ param(
     [switch] $RequireClean,
     [switch] $AllowDegradedMonitor,
     [switch] $VerifyRuntime,
-    [string] $DiagnosticsDirectory
+    [string] $DiagnosticsDirectory,
+    [string] $BuildSourceRoot
 )
 
 Set-StrictMode -Version Latest
@@ -40,14 +41,23 @@ if (-not [string]::IsNullOrWhiteSpace($DiagnosticsDirectory)) {
 }
 
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
+$sourceRoot = $repoRoot
+if (-not [string]::IsNullOrWhiteSpace($BuildSourceRoot)) {
+    $sourceRoot = (Resolve-Path -LiteralPath $BuildSourceRoot).Path
+    $gitRoot = & git -C $sourceRoot rev-parse --show-toplevel
+    if ($LASTEXITCODE -ne 0 -or [IO.Path]::GetFullPath($gitRoot) -ne $sourceRoot) {
+        throw '-BuildSourceRoot must point to a GameHelper checkout root.'
+    }
+    Write-Host "Building from $sourceRoot; deployment target stays in $repoRoot."
+}
 
 if ($RequireClean) {
-    $dirty = @(& git -C $repoRoot status --short 2>$null)
+    $dirty = @(& git -C $sourceRoot status --short 2>$null)
     if ($dirty.Count -gt 0) {
         throw ("Working tree has uncommitted changes; commit them or omit -RequireClean:" + [Environment]::NewLine + ($dirty -join [Environment]::NewLine))
     }
 }
-$projectPath = Join-Path $repoRoot "GameHelper.ConsoleHost\GameHelper.ConsoleHost.csproj"
+$projectPath = Join-Path $sourceRoot "GameHelper.ConsoleHost\GameHelper.ConsoleHost.csproj"
 $publishDir = Join-Path $repoRoot "GameHelper.ConsoleHost\bin\$Configuration\net8.0-windows\$Runtime\publish"
 $tempRoot = [IO.Path]::GetTempPath()
 
@@ -202,7 +212,7 @@ games:
         if ($VerifyRuntime) {
             # Reuse the deployment launch/health probes against only this temporary build.
             $testRuntime = Start-CheckedInstance $tempPublish ([ref] $testRuntime)
-            & (Join-Path $PSScriptRoot 'assert-deploy-health.ps1') -Directory $tempPublish -RepoRoot $repoRoot `
+            & (Join-Path $PSScriptRoot 'assert-deploy-health.ps1') -Directory $tempPublish -RepoRoot $sourceRoot `
                 -ProcessId $testRuntime.Id -AllowDegradedMonitor:$AllowDegradedMonitor
             $database = Join-Path (Join-Path $sandbox 'GameHelper') 'userdata.db'
             $receipt = Join-Path (Join-Path $sandbox 'GameHelper') 'migration-complete.json'
@@ -268,7 +278,7 @@ games:
             $priorPublishExe = $env:GAMEHELPER_TEST_PUBLISH_EXE
             try {
                 $env:GAMEHELPER_TEST_PUBLISH_EXE = $tempExe
-                & dotnet test (Join-Path $repoRoot 'GameHelper.Tests/GameHelper.Tests.csproj') --configuration $Configuration `
+                & dotnet test (Join-Path $sourceRoot 'GameHelper.Tests/GameHelper.Tests.csproj') --configuration $Configuration `
                     --filter 'FullyQualifiedName~Monitor_WhenElevatedWithPublishedExe_ResumesAcrossTwoCrashesAndPersistsOneContinuousSession'
                 if ($LASTEXITCODE -ne 0) { throw 'Published two-crash session recovery verification failed.' }
             } finally { $env:GAMEHELPER_TEST_PUBLISH_EXE = $priorPublishExe }
@@ -342,15 +352,25 @@ try {
     }
     $runningInstances = @($instances | Where-Object { $_.Path -eq (Join-Path $publishDir $exeName) })
     $desktopExe = Join-Path $publishDir 'desktop\GameHelper.Desktop.exe'
-    $allDesktopInstances = @(Get-Process -Name GameHelper.Desktop -ErrorAction SilentlyContinue)
-    if (@($allDesktopInstances | Where-Object { [string]::IsNullOrWhiteSpace($_.Path) }).Count -gt 0) {
-        throw 'Cannot verify a desktop instance path; preserving the current deployment.'
-    }
-    $desktopInstances = @($allDesktopInstances | Where-Object { $_.Path -eq $desktopExe })
-    foreach ($desktopInstance in $desktopInstances) {
-        $command = (Get-CimInstance Win32_Process -Filter "ProcessId = $($desktopInstance.Id)" -ErrorAction Stop).CommandLine
-        if ([string]::IsNullOrWhiteSpace($command)) { throw 'Cannot classify a desktop instance; preserving the current deployment.' }
-        if ($command -notmatch '(?:^|\s)--controller-wake(?:\s|$)') { $restoreDesktop = $true }
+    foreach ($desktopInstance in @(Get-Process -Name GameHelper.Desktop -ErrorAction SilentlyContinue)) {
+        $desktopInstance.Refresh()
+        if ($desktopInstance.HasExited) { continue }
+        $path = $desktopInstance.Path
+        if ([string]::IsNullOrWhiteSpace($path)) {
+            $desktopInstance.Refresh()
+            if ($desktopInstance.HasExited) { continue }
+            throw 'Cannot verify a desktop instance path; preserving the current deployment.'
+        }
+        if ($path -ne $desktopExe) { continue }
+        $runningDesktop = Get-CimInstance Win32_Process -Filter "ProcessId = $($desktopInstance.Id)" -ErrorAction Stop
+        if ($null -eq $runningDesktop -or [string]::IsNullOrWhiteSpace($runningDesktop.CommandLine)) {
+            $desktopInstance.Refresh()
+            if ($desktopInstance.HasExited) { continue }
+            throw 'Cannot classify a desktop instance; preserving the current deployment.'
+        }
+        $desktopInstances += $desktopInstance
+        $command = $runningDesktop.CommandLine
+        if ($command -notmatch '(?:^|\s)--(?:controller-wake|break-overlay)(?:\s|$)') { $restoreDesktop = $true }
     }
     if (($runningInstances.Count -gt 0 -or $desktopInstances.Count -gt 0) -and -not $Restart) {
         Write-Host "Publish directory is in use by GameHelper PID(s) $($runningInstances.Id -join ', '); keeping the existing deployment."
@@ -378,11 +398,11 @@ try {
     $newDirectoryInstalled = $true
     Reset-PublishIntegrityLabel -Directory $publishDir
     $healthScript = Join-Path $PSScriptRoot 'assert-deploy-health.ps1'
-    & $healthScript -Directory $publishDir -RepoRoot $repoRoot
+    & $healthScript -Directory $publishDir -RepoRoot $sourceRoot
     if ($Restart) {
         Write-Host "Launching GameHelper from the updated publish directory..."
         $relaunched = Start-CheckedInstance $publishDir ([ref] $relaunched)
-        & $healthScript -Directory $publishDir -RepoRoot $repoRoot -ProcessId $relaunched.Id -AllowDegradedMonitor:$AllowDegradedMonitor
+        & $healthScript -Directory $publishDir -RepoRoot $sourceRoot -ProcessId $relaunched.Id -AllowDegradedMonitor:$AllowDegradedMonitor
         $libraryCheck = Join-Path $tempRoot ('GameHelper.LibraryHealth.' + [guid]::NewGuid().ToString('N') + '.json')
         $libraryProbe = Start-Process -FilePath $desktopExe -ArgumentList @('--check', ('"' + $libraryCheck + '"')) -WindowStyle Hidden -PassThru
         if (-not $libraryProbe.WaitForExit(15000)) { Stop-Process -InputObject $libraryProbe -Force; throw 'Desktop IPC health probe timed out.' }

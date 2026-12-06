@@ -145,7 +145,7 @@ dotnet publish .\GameHelper.ConsoleHost\GameHelper.ConsoleHost.csproj -c Release
 
 ### 连续游戏休息提醒
 
-在 `config.yml` 添加 `breakReminder: { enabled: true }`，启动监控后累计前台游戏40分钟提醒休息，之后每10分钟再提醒；跨游戏累计，连续离开游戏满5分钟清零。默认关闭，使用系统通知及提示音，时间可配置。详情见[休息提醒指南](docs/guides/break-reminder.md)。
+在全局设置启用休息提醒（或设置 `breakReminder: { enabled: true }`）。累计前台游戏 40 分钟提醒休息，之后每 10 分钟再提醒；跨游戏累计，连续离开游戏满 5 分钟清零。启用后默认在游戏所在屏幕显示短暂浮层，并可播放独立提示音。独占全屏可能只能听到提示音，也可以在设置中改用 Windows 系统通知。详情见[休息提醒指南](docs/guides/break-reminder.md)。
 
 ### 显示器预设自动切换（游戏/护眼）
 

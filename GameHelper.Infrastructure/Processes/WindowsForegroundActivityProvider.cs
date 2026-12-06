@@ -71,7 +71,7 @@ public sealed class WindowsForegroundActivityProvider : IForegroundActivityProvi
                 }
                 if (NativeMethods.GetForegroundWindow() != window || process.HasExited)
                     return ForegroundActivity.Unavailable with { SuspendedFor = suspended };
-                return new ForegroundActivity(true, _cachedProcess, started, SuspendedFor: suspended);
+                return new ForegroundActivity(true, _cachedProcess, started, SuspendedFor: suspended, WindowHandle: window);
             }
             catch (Exception ex)
             {

@@ -7,6 +7,16 @@ namespace GameHelper.Tests;
 public sealed class GlobalSettingsDraftTests
 {
     [Fact]
+    public void ReminderPresentation_RoundTripsAndCanReturnToOverlay()
+    {
+        var saved = new BreakReminderSettings { Enabled = true, Sound = false, UseSystemNotification = true };
+        var draft = new GlobalSettingsViewModel(new() { BreakReminder = saved });
+        Assert.Equal(saved, draft.ToRequest().BreakReminder);
+        draft.UseSystemNotification = false;
+        Assert.Equal(saved with { UseSystemNotification = false }, draft.ToRequest().BreakReminder);
+    }
+
+    [Fact]
     public void SaveDisplayChoices_PreservesOfflineRules()
     {
         var snapshot = new AppSettingsSnapshot

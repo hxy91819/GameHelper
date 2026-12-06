@@ -128,6 +128,8 @@ powershell -File scripts\verify-on-machine.ps1 -SkipVerify
 
 可选参数：`-SkipVerify` 跳过实机验证（仅部署）；`-SkipDeploy` 只发布+验证，不部署；`-Restart` 直接更新与重启。
 
+共享工作区存在无关的未完成源码时，可将本次交付的文件放在独立 Git 工作树并指定 `-BuildSourceRoot <工作树根目录>`。构建、隔离验证和产物清单使用该工作树，实际部署目标仍为运行脚本的工作区发布目录。
+
 ### 3. 端到端回归测试
 
 `GameHelper.Tests\EndToEnd\PublishedExeEndToEndTests.cs` 在发布产物存在时自动执行：
