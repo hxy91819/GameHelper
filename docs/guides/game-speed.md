@@ -23,11 +23,11 @@ games:
 - `speed` 必须是大于 `0` 的数字。`1.0` 是原速，`0.5` 是半速，`2.0` 是两倍速。
 - 省略 `speed` 时，GameHelper 不启动 Cheat Engine，也不修改该游戏速度。
 - 游戏进程退出后，GameHelper 生成的表会自动关闭所在 CE 实例，通常在 500ms 左右响应（CE 主线程忙碌时可能延后）。其他手动打开的 CE 不受影响；如果手动把自动启动的 CE 切到其他进程，则取消自动关闭。
-- 退出监视由 CE 表自身运行，GameHelper 重启或停止监控不会使它失效。监视使用原游戏进程对象的独立句柄，不会因 PID 被复用而继续等待新进程。此次更新前已打开的旧表没有退出监视，需要之后重新应用倍速才生效。
+- 退出监视由 CE 表自身运行，GameHelper 重启或停止监控不会使它失效。监视使用原游戏进程对象的独立句柄，不会因 PID 被复用而继续等待新进程。不带退出监视的旧表不会自动获得这个能力。
 - `speedAttach` 可选：`auto`（默认，省略时等效）与 `immediate`。仅在游戏装了 mod loader 且行为异常时才需要显式设置 `immediate`。
 - 同一游戏出现多个匹配进程时，只在第一个活动进程上应用一次；游戏完全退出并再次启动后会重新应用。
 
-GameHelper 将生成的临时表写入 `%AppData%\GameHelper\cheat-engine\`，每次附加使用包含 PID 和随机标识的独立文件；同一 PID 的重复或并发请求不会覆盖尚未被 CE 读取的表。旧表会自动清理。配置热重载后，新的倍速对下一次游戏启动生效。发起附加成功不等于已验证游戏实际速度，配置或启动失败会记日志而不打断监控。
+GameHelper 将生成的临时表和启动记录写入 `%AppData%\GameHelper\cheat-engine\`，每次实际启动 CE 都用独立的表。GameHelper 重启时，只要自己启动的 CE 仍在为同一个游戏进程服务或正在打开表，就保留该实例和当前倍速档位，不重复开窗。判断时同时检查游戏和 CE 的 PID 与创建时间。已关闭的 CE 可以重新拉起，手动打开或切换目标的 CE 不会被代管。过期的临时文件会自动清理。配置热重载后，新的倍速对下一次游戏启动生效。发起附加成功不等于已验证游戏实际速度，配置或启动失败会记日志而不打断监控。
 
 ## 游戏内热键与多档倍速
 
@@ -117,4 +117,4 @@ CE 7.7 的 SpeedhackV3 会复用游戏中已存在的 Unity 钩子，但新 CE �
 
 可设置 GAMEHELPER_TEST_CHEAT_ENGINE_EXE 指向本机 CE，运行 dotnet test GameHelper.sln --filter FullyQualifiedName~GeneratedLua_ReusedUnityHook。测试在 CE 自身 Lua 中执行真实生成脚本，但用隔离的进程 API 桩模拟重附加，不打开任何游戏。覆盖乘法/替换钩子、暂停与普通时钟路径。
 
-同样设置该环境变量后，运行 `dotnet test GameHelper.sln --filter FullyQualifiedName~GeneratedLua_GameExits` 可验证自动退出：使用隔离的 PowerShell 目标和实际 CE，保留真实句柄、定时器与进程等待，仅替换倍速注入。目标存活时 CE 保持运行，目标退出时仅关闭对应实例；手动切换目标后 CE 保持运行，不触碰用户游戏或既有 CE。
+同样设置该环境变量后，运行 `dotnet test GameHelper.sln --filter FullyQualifiedName~GeneratedLua_GameExits` 可用隔离的 PowerShell 目标和实际 CE 验证重启复用、启动中断恢复、自动退出和手动切换目标。测试保留真实句柄、定时器与进程等待，仅替换倍速注入。目标在附加前已退出时，生成表的 Lua 一执行就会关闭刚启动的 CE，不尝试变速；等待 Lua 批准时无法执行此清理。目标正常退出时只关闭仍在跟随它的 CE，不触碰手动打开或已改绑的实例。旧版本启动的 CE 没有启动记录，更新后不会主动认领或关闭它们。

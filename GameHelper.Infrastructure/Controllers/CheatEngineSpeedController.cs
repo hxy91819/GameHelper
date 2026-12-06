@@ -27,7 +27,9 @@ public sealed class CheatEngineSpeedController : IGameSpeedController
     private readonly IGameConfiguration _configuration;
     private readonly ILogger<CheatEngineSpeedController> _logger;
     private readonly string _tableDirectory;
-    private readonly Action<ProcessStartInfo> _launch;
+    private readonly Func<ProcessStartInfo, CheatEngineLaunchRegistry.ProcessIdentity> _launch;
+    private readonly Func<int, long?> _readStartTime;
+    private readonly CheatEngineLaunchRegistry _launches;
 
     public CheatEngineSpeedController(
         IGameConfiguration configuration,
@@ -40,12 +42,15 @@ public sealed class CheatEngineSpeedController : IGameSpeedController
         IGameConfiguration configuration,
         ILogger<CheatEngineSpeedController> logger,
         string tableDirectory,
-        Action<ProcessStartInfo> launch)
+        Func<ProcessStartInfo, CheatEngineLaunchRegistry.ProcessIdentity> launch,
+        Func<int, long?>? readStartTime = null)
     {
         _configuration = configuration;
         _logger = logger;
-        _tableDirectory = tableDirectory;
+        _tableDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(tableDirectory));
         _launch = launch;
+        _readStartTime = readStartTime ?? ReadStartTime;
+        _launches = new(_tableDirectory, _readStartTime);
     }
 
     public bool ApplySpeed(int processId, double speedMultiplier)
@@ -83,29 +88,13 @@ public sealed class CheatEngineSpeedController : IGameSpeedController
                 return false;
             }
 
-            Directory.CreateDirectory(_tableDirectory);
-            DeleteExpiredTables();
+            using var gate = _launches.CreateGate(processId);
+            // The other caller already owns this request. Don't block monitoring on a launch.
+            try { if (!gate.WaitOne(0)) return false; }
+            catch (AbandonedMutexException) { /* Owner exited mid-launch. The receipt is recoverable. */ }
 
-            // Each launch owns its input until CE has opened it, including repeat requests for
-            // the same PID after a GameHelper restart. Never overwrite another launch's table.
-            var tablePath = Path.Combine(_tableDirectory, $"speed-{processId}-{Guid.NewGuid():N}.ct");
-            WriteTableAtomically(tablePath, processId, speedMultiplier, hotkeys);
-
-            _launch(new ProcessStartInfo
-            {
-                FileName = cheatEnginePath,
-                Arguments = $"\"{tablePath}\"",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden,
-                WorkingDirectory = Path.GetDirectoryName(cheatEnginePath) ?? string.Empty
-            });
-
-            _logger.LogInformation(
-                "Requested game speed {Speed} for PID {ProcessId} through Cheat Engine",
-                speedMultiplier,
-                processId);
-            return true;
+            try { return TryLaunch(processId, speedMultiplier, hotkeys, cheatEnginePath); }
+            finally { gate.ReleaseMutex(); }
         }
         catch (Exception ex)
         {
@@ -118,19 +107,69 @@ public sealed class CheatEngineSpeedController : IGameSpeedController
         }
     }
 
-    private static void LaunchProcess(ProcessStartInfo startInfo)
+    private bool TryLaunch(int processId, double speed, IReadOnlyList<SpeedHotkey> hotkeys, string executable)
+    {
+        if (_readStartTime(processId) is not long targetStartTime)
+            return false;
+        if (_launches.HasOwner(processId, targetStartTime))
+        {
+            _logger.LogInformation("Reusing Cheat Engine for PID {ProcessId}; no new attach requested", processId);
+            return false;
+        }
+
+        Directory.CreateDirectory(_tableDirectory);
+        DeleteExpiredArtifacts("speed-*.ct", _ => true);
+        DeleteExpiredArtifacts("speed-*.launch", _launches.CanRemoveReceipt);
+        var tableId = Guid.NewGuid();
+        var tablePath = _launches.TablePath(processId, tableId);
+        WriteTableAtomically(tablePath, processId, targetStartTime, tableId, speed, hotkeys);
+        if (_readStartTime(processId) != targetStartTime)
+        {
+            File.Delete(tablePath);
+            return false;
+        }
+
+        _launches.Start(processId, targetStartTime, tableId, new ProcessStartInfo
+        {
+            FileName = executable,
+            Arguments = $"\"{tablePath}\"",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
+            WorkingDirectory = Path.GetDirectoryName(executable) ?? string.Empty
+        }, _launch);
+        _logger.LogInformation("Requested game speed {Speed} for PID {ProcessId} through Cheat Engine", speed, processId);
+        return true;
+    }
+
+    private static long? ReadStartTime(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            var start = process.StartTime.ToFileTimeUtc();
+            return process.HasExited ? null : start;
+        }
+        catch (ArgumentException) { return null; }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    private static CheatEngineLaunchRegistry.ProcessIdentity LaunchProcess(ProcessStartInfo startInfo)
     {
         using var process = Process.Start(startInfo) ??
             throw new InvalidOperationException("Cheat Engine did not start.");
+        return new(process.Id, process.StartTime.ToFileTimeUtc());
     }
 
-    private static void WriteTableAtomically(string path, int processId, double speedMultiplier, IReadOnlyList<SpeedHotkey> hotkeys)
+    private static void WriteTableAtomically(string path, int processId, long targetStartTime, Guid tableId,
+        double speedMultiplier, IReadOnlyList<SpeedHotkey> hotkeys)
     {
         var speed = speedMultiplier.ToString("R", CultureInfo.InvariantCulture);
         var bindings = string.Join(",\n", hotkeys.Select(binding =>
             "  {keys = {" + string.Join(",", binding.GetVirtualKeys()) + "}, speed = " +
             (binding.Speed?.ToString("R", CultureInfo.InvariantCulture) ?? "nil") + "}"));
-        var lua = $"local targetPid = {processId.ToString(CultureInfo.InvariantCulture)}\n" +
+        var lua = FormattableString.Invariant($"local targetPid = {processId}\nlocal targetStartLow = {(uint)targetStartTime}\nlocal targetStartHigh = {(uint)(targetStartTime >> 32)}\n") +
+            $"local releaseEventName = '{CheatEngineLaunchRegistry.ReleasedEventName(tableId)}'\n" +
             $"local targetSpeed = {speed}\nlocal speedHotkeys = {{\n{bindings}\n}}\n" + s_speedScript.Value;
         var document = new XDocument(new XDeclaration("1.0", "utf-8", null),
             new XElement("CheatTable", new XAttribute("CheatEngineTableVersion", 45),
@@ -147,21 +186,21 @@ public sealed class CheatEngineSpeedController : IGameSpeedController
         }, temporaryPath: path + ".tmp");
     }
 
-    private void DeleteExpiredTables()
+    private void DeleteExpiredArtifacts(string pattern, Func<string, bool> canRemove)
     {
         var cutoff = DateTime.UtcNow.AddDays(-7);
-        foreach (var path in Directory.EnumerateFiles(_tableDirectory, "speed-*.ct", SearchOption.TopDirectoryOnly))
+        foreach (var path in Directory.EnumerateFiles(_tableDirectory, pattern, SearchOption.TopDirectoryOnly))
         {
             try
             {
-                if (File.GetLastWriteTimeUtc(path) < cutoff)
+                if (File.GetLastWriteTimeUtc(path) < cutoff && canRemove(path))
                 {
                     File.Delete(path);
                 }
             }
             catch (Exception ex)
             {
-                _logger.LogDebug(ex, "Could not remove expired generated Cheat Engine table {Path}", path);
+                _logger.LogDebug(ex, "Could not remove expired Cheat Engine artifact {Path}", path);
             }
         }
     }

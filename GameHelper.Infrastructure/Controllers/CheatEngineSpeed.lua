@@ -1,13 +1,10 @@
-openProcess(targetPid)
-local openedHandle = getOpenedProcessHandle()
-local cePid = getCheatEngineProcessID()
-local watchHandle = duplicateHandle(openedHandle, cePid, cePid)
+local openedHandle, watchHandle, releaseSignal
 local exitTimer
 local hotkeys = {}
 local stopped = false
 local currentSpeed = targetSpeed
 
-local function stopWatching()
+local function stopWatching(retargeted)
   if stopped then return end
   stopped = true
   -- Each cleanup is independent so one failed destroy cannot leak other hotkeys.
@@ -22,6 +19,46 @@ local function stopWatching()
   if watchHandle and watchHandle ~= 0 then
     pcall(function() executeCodeLocalEx('kernel32.CloseHandle', watchHandle) end)
   end
+  if releaseSignal and releaseSignal ~= 0 then
+    if retargeted then
+      -- Keep the signal until this manually retargeted CE exits. Other failures
+      -- can leave a window on the same target, so they must not invite a duplicate.
+      pcall(function() executeCodeLocalEx('kernel32.SetEvent', releaseSignal) end)
+    else
+      pcall(function() executeCodeLocalEx('kernel32.CloseHandle', releaseSignal) end)
+    end
+  end
+end
+
+local function readTargetCreationTime()
+  local buffer = createMemoryStream()
+  local ok, low, high = pcall(function()
+    buffer.Size = 32  -- Four Win32 FILETIMEs; creation time is the first.
+    local address = buffer.Memory
+    local result = executeCodeLocalEx('kernel32.GetProcessTimes', watchHandle, address, address + 8, address + 16, address + 24)
+    if not result or result == 0 then
+      return
+    end
+    return readIntegerLocal(address), readIntegerLocal(address + 4)
+  end)
+  buffer.destroy()
+  -- Compare DWORDs separately so a 64-bit FILETIME is never rounded by Lua.
+  return ok and low and high
+    and low % 4294967296 == targetStartLow and high % 4294967296 == targetStartHigh
+end
+
+local function beginWatching()
+  openProcess(targetPid)
+  openedHandle = getOpenedProcessHandle()
+  if getOpenedProcessID() ~= targetPid or not openedHandle or openedHandle == 0 then return false end
+  local cePid = getCheatEngineProcessID()
+  watchHandle = duplicateHandle(openedHandle, cePid, cePid)
+  if not watchHandle or watchHandle == 0 or not readTargetCreationTime()
+      or executeCodeLocalEx('kernel32.WaitForSingleObject', watchHandle, 0) ~= 258 then
+    return false
+  end
+  releaseSignal = executeCodeLocalEx('kernel32.CreateEventA', 0, 1, 0, releaseEventName)
+  return releaseSignal ~= nil and releaseSignal ~= 0
 end
 
 local function ownsTarget()
@@ -55,12 +92,20 @@ local function applySpeed(speed)
   end
 end
 
-if watchHandle and watchHandle ~= 0 then
+local initialized, watching = pcall(beginWatching)
+if not initialized or not watching then
+  stopWatching()
+  print('GameHelper: target has exited, changed identity, or could not be watched')
+  closeCE()
+  return
+end
+
+local ok, err = pcall(function()
   exitTimer = createTimer(getMainForm(), false)
   exitTimer.Interval = 500
   exitTimer.OnTimer = function()
     if not ownsTarget() then
-      stopWatching()
+      stopWatching(true)
       return
     end
     local state = executeCodeLocalEx('kernel32.WaitForSingleObject', watchHandle, 0)
@@ -73,17 +118,12 @@ if watchHandle and watchHandle ~= 0 then
     end
   end
   exitTimer.Enabled = true
-else
-  print('GameHelper: could not watch the game process; speed hotkeys are disabled')
-end
 
-local ok, err = pcall(function()
   applySpeed(targetSpeed)
-  if not watchHandle or watchHandle == 0 then return end
   for _, binding in ipairs(speedHotkeys) do
     local preset = binding.speed
     local hotkey = createHotkey(function()
-      if not ownsTarget() then stopWatching(); return end
+      if not ownsTarget() then stopWatching(true); return end
       local state = executeCodeLocalEx('kernel32.WaitForSingleObject', watchHandle, 0)
       if state == 0 then stopWatching(); closeCE(); return end
       if state ~= 258 then stopWatching(); return end

@@ -38,7 +38,7 @@ public sealed class CheatEngineSpeedControllerTests : IDisposable
             CheatEngine = new CheatEngineSettings { Executable = executable }
         });
         var controller = new CheatEngineSpeedController(configuration.Object,
-            NullLogger<CheatEngineSpeedController>.Instance, _tempDirectory, startInfo => launchInfo = startInfo);
+            NullLogger<CheatEngineSpeedController>.Instance, _tempDirectory, CaptureLaunch, _ => 1);
         Assert.True(controller.ApplySpeed(4321, 1.5));
         var generated = XDocument.Load(launchInfo!.Arguments.Trim('"')).Root!.Element("LuaScript")!.Value;
         var resultPath = Path.Combine(_tempDirectory, "lua-result.txt");
@@ -49,9 +49,18 @@ public sealed class CheatEngineSpeedControllerTests : IDisposable
             local unity = {{unityHook.ToString().ToLowerInvariant()}}
             local sandbox = {
               openProcess = function(pid) assert(pid == 4321) end,
+              getOpenedProcessID = function() return 4321 end,
               getOpenedProcessHandle = function() return 100 end,
               getCheatEngineProcessID = function() return 123 end,
               duplicateHandle = function() return 101 end,
+              createMemoryStream = function() return {Memory = 500, destroy = function() end} end,
+              readIntegerLocal = function(address) return address == 500 and 1 or 0 end,
+              executeCodeLocalEx = function(name)
+                if name == 'kernel32.GetProcessTimes' then return 1 end
+                if name == 'kernel32.WaitForSingleObject' then return 258 end
+                assert(name == 'kernel32.CreateEventA')
+                return 700
+              end,
               createTimer = function() return {} end,
               speedhack_setSpeed = function(speed) wanted = speed end,
               getAddressSafe = function(name) if unity then return 1 else return nil end end,
@@ -101,9 +110,12 @@ public sealed class CheatEngineSpeedControllerTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task GeneratedLua_GameExits_ClosesOnlyItsCheatEngineUnlessRetargetedAsync(bool retarget)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public async Task GeneratedLua_GameExits_ClosesOnlyItsCheatEngineUnlessRetargetedAsync(
+        bool retarget, bool interruptedLaunch, bool exitBeforeCeStarts)
     {
         var executable = Environment.GetEnvironmentVariable("GAMEHELPER_TEST_CHEAT_ENGINE_EXE");
         if (string.IsNullOrWhiteSpace(executable)) return;
@@ -122,62 +134,91 @@ public sealed class CheatEngineSpeedControllerTests : IDisposable
             {
                 CheatEngine = new CheatEngineSettings { Executable = executable }
             });
-            var controller = new CheatEngineSpeedController(configuration.Object,
-                NullLogger<CheatEngineSpeedController>.Instance, _tempDirectory, startInfo => launchInfo = startInfo);
-            Assert.True(controller.ApplySpeed(target.Id, 1.5));
-            var generated = XDocument.Load(launchInfo!.Arguments.Trim('"'))
-                .Root!.Element("LuaScript")!.Value;
             var readyPath = Path.Combine(_tempDirectory, "watcher-ready.txt");
             var retargetPath = Path.Combine(_tempDirectory, "retarget.txt");
             var retargetedPath = Path.Combine(_tempDirectory, "retargeted.txt");
-            var fixture = Path.Combine(_tempDirectory, "exit-test.ct");
-            // Only speed injection is stubbed; real CE opens the isolated target, duplicates its
-            // handle, runs the real timer/Win32 wait, and closes itself. No real game is touched.
-            var script = $$"""
-                local sandbox = setmetatable({
-                  speedhack_setSpeed = function() end,
-                  getAddressSafe = function() return nil end
-                }, {__index = _G})
-                assert(load([====[{{generated}}]====], 'generated speed table', 't', sandbox))()
-                local switchTimer = createTimer(getMainForm(), false)
-                switchTimer.Interval = 50
-                switchTimer.OnTimer = function(timer)
-                  local request = io.open([====[{{retargetPath}}]====], 'r')
-                  if not request then return end
-                  request:close()
-                  openProcess(getCheatEngineProcessID())
-                  local ack = assert(io.open([====[{{retargetedPath}}]====], 'w'))
-                  ack:write('RETARGETED'); ack:close()
-                  timer.destroy()
-                end
-                switchTimer.Enabled = true
-                local f = assert(io.open([====[{{readyPath}}]====], 'w'))
-                f:write('READY'); f:close()
-                """;
-            var document = new XDocument(new XDeclaration("1.0", "utf-8", null),
-                new XElement("CheatTable", new XAttribute("CheatEngineTableVersion", 45),
-                    new XElement("CheatEntries"), new XElement("LuaScript", new XCData(script))));
-            using (var writer = new StreamWriter(fixture, false, new UTF8Encoding(false))) document.Save(writer);
+            var injectedPath = Path.Combine(_tempDirectory, "speed-called.txt");
+            var launchCount = 0;
+            CheatEngineLaunchRegistry.ProcessIdentity Launch(ProcessStartInfo info)
+            {
+                launchCount++;
+                if (launchCount > 1) return new(Environment.ProcessId, 1); // Only observe a new request after retargeting.
+                var fixture = info.Arguments.Trim('"');
+                var document = XDocument.Load(fixture);
+                var lua = document.Root!.Element("LuaScript")!;
+                var generated = lua.Value;
+                // Only speed injection is stubbed; real CE opens the isolated target, duplicates its
+                // handle, runs the real timer/Win32 wait, and closes itself. No real game is touched.
+                var script = $$"""
+                    local sandbox = setmetatable({
+                      speedhack_setSpeed = function()
+                        local mark = assert(io.open([====[{{injectedPath}}]====], 'w'))
+                        mark:write('CALLED'); mark:close()
+                      end,
+                      getAddressSafe = function() return nil end
+                    }, {__index = _G})
+                    assert(load([====[{{generated}}]====], 'generated speed table', 't', sandbox))()
+                    local switchTimer = createTimer(getMainForm(), false)
+                    switchTimer.Interval = 50
+                    switchTimer.OnTimer = function(timer)
+                      local request = io.open([====[{{retargetPath}}]====], 'r')
+                      if not request then return end
+                      request:close()
+                      openProcess(getCheatEngineProcessID())
+                      local ack = assert(io.open([====[{{retargetedPath}}]====], 'w'))
+                      ack:write('RETARGETED'); ack:close()
+                      timer.destroy()
+                    end
+                    switchTimer.Enabled = true
+                    local f = assert(io.open([====[{{readyPath}}]====], 'w'))
+                    f:write('READY'); f:close()
+                    """;
+                lua.ReplaceNodes(new XCData(script));
+                using (var writer = new StreamWriter(fixture, false, new UTF8Encoding(false))) document.Save(writer);
+                if (exitBeforeCeStarts)
+                {
+                    target.Kill();
+                    Assert.True(target.WaitForExit(5000));
+                }
+                ownedCe = Process.Start(info)!;
+                if (interruptedLaunch) throw new IOException("Simulated host interruption after starting CE.");
+                return new(ownedCe.Id, ownedCe.StartTime.ToFileTimeUtc());
+            }
+
+            CheatEngineSpeedController Restart() => new(configuration.Object,
+                NullLogger<CheatEngineSpeedController>.Instance, _tempDirectory, Launch);
             unrelatedCe = Process.Start(new ProcessStartInfo(executable)
             {
                 UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden
             })!;
-            ownedCe = Process.Start(new ProcessStartInfo(executable)
-            {
-                Arguments = $"\"{fixture}\"", UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden
-            })!;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            Assert.Equal(!interruptedLaunch, Restart().ApplySpeed(target.Id, 1.5));
+            Assert.NotNull(ownedCe);
+            if (exitBeforeCeStarts)
+            {
+                await ownedCe.WaitForExitAsync(timeout.Token);
+                Assert.False(File.Exists(injectedPath), "CE requested speed after the target had exited.");
+                Assert.False(unrelatedCe.HasExited);
+                return;
+            }
+            Assert.False(Restart().ApplySpeed(target.Id, 1.5));
+            Assert.Equal(1, launchCount);
             while (!File.Exists(readyPath) && !ownedCe.HasExited)
                 await Task.Delay(50, timeout.Token);
             Assert.True(File.Exists(readyPath), "CE did not initialize the generated exit watcher.");
-            await Task.Delay(750, timeout.Token);
+            Assert.True(File.Exists(injectedPath), "CE did not request speed for a live target.");
             Assert.False(ownedCe.HasExited, "CE closed while its target was alive.");
+            Assert.False(Restart().ApplySpeed(target.Id, 1.5));
+            Assert.Equal(1, launchCount);
             if (retarget)
             {
                 File.WriteAllText(retargetPath, "switch");
                 while (!File.Exists(retargetedPath) && !ownedCe.HasExited)
                     await Task.Delay(50, timeout.Token);
                 Assert.True(File.Exists(retargetedPath), "CE did not switch to the manual target.");
+                while (!Restart().ApplySpeed(target.Id, 1.5))
+                    await Task.Delay(50, timeout.Token);
+                Assert.Equal(2, launchCount);
             }
             target.Kill();
             await target.WaitForExitAsync(timeout.Token);
@@ -217,7 +258,7 @@ public sealed class CheatEngineSpeedControllerTests : IDisposable
             configuration.Object,
             NullLogger<CheatEngineSpeedController>.Instance,
             tableDirectory,
-            startInfo => launchInfo = startInfo);
+            CaptureLaunch, _ => 1);
 
         var launched = controller.ApplySpeed(4321, 2.5);
 
@@ -241,7 +282,7 @@ public sealed class CheatEngineSpeedControllerTests : IDisposable
     }
 
     [Fact]
-    public void ApplySpeed_RepeatedPid_KeepsEachLaunchTableUntilCheatEngineLoadsIt()
+    public void ApplySpeed_RepeatedHostStarts_DoNotLaunchAnotherCeForTheSameGameProcess()
     {
         Directory.CreateDirectory(_tempDirectory);
         var executable = Path.Combine(_tempDirectory, "cheatengine.exe");
@@ -252,11 +293,45 @@ public sealed class CheatEngineSpeedControllerTests : IDisposable
             CheatEngine = new CheatEngineSettings { Executable = executable }
         });
         var launches = new List<ProcessStartInfo>();
-        var controller = new CheatEngineSpeedController(configuration.Object,
-            NullLogger<CheatEngineSpeedController>.Instance, _tempDirectory, launches.Add);
+        CheatEngineSpeedController Restart() => new(configuration.Object,
+            NullLogger<CheatEngineSpeedController>.Instance, _tempDirectory, start =>
+            {
+                launches.Add(start);
+                return new(123, 2);
+            }, pid => pid == Environment.ProcessId ? 1 : 2);
 
-        Assert.True(controller.ApplySpeed(4321, 1.5));
-        Assert.True(controller.ApplySpeed(4321, 2.5));
+        Assert.True(Restart().ApplySpeed(Environment.ProcessId, 2));
+        Assert.False(Restart().ApplySpeed(Environment.ProcessId, 2));
+        Assert.False(Restart().ApplySpeed(Environment.ProcessId, 2));
+        Assert.Single(launches);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ApplySpeed_RecycledGameOrCePid_StartsFreshWithoutOverwritingItsOldTable(bool recycleGame)
+    {
+        Directory.CreateDirectory(_tempDirectory);
+        var executable = Path.Combine(_tempDirectory, "cheatengine.exe");
+        File.WriteAllBytes(executable, Array.Empty<byte>());
+        var configuration = new Mock<IGameConfiguration>();
+        configuration.Setup(provider => provider.Read()).Returns(new AppConfig
+        {
+            CheatEngine = new CheatEngineSettings { Executable = executable }
+        });
+        var launches = new List<ProcessStartInfo>();
+        long targetStart = 100, ceStart = 200;
+        CheatEngineSpeedController Restart() => new(configuration.Object,
+            NullLogger<CheatEngineSpeedController>.Instance, _tempDirectory, start =>
+            {
+                launches.Add(start);
+                return new(123, ceStart);
+            }, pid => pid == 4321 ? targetStart : ceStart);
+
+        Assert.True(Restart().ApplySpeed(4321, 1.5));
+        if (recycleGame) targetStart++;
+        else ceStart++;
+        Assert.True(Restart().ApplySpeed(4321, 2.5));
 
         var tablePaths = launches.Select(startInfo => startInfo.Arguments.Trim('"')).ToArray();
         Assert.Equal(2, tablePaths.Length);
@@ -264,6 +339,27 @@ public sealed class CheatEngineSpeedControllerTests : IDisposable
         Assert.Contains("local targetSpeed = 1.5", XDocument.Load(tablePaths[0]).Root!.Element("LuaScript")!.Value);
         Assert.Contains("local targetSpeed = 2.5", XDocument.Load(tablePaths[1]).Root!.Element("LuaScript")!.Value);
         Assert.Empty(Directory.EnumerateFiles(_tempDirectory, "*.tmp"));
+    }
+
+    [Fact]
+    public void ApplySpeed_GameExitsWhilePreparingTheTable_DoesNotLaunch()
+    {
+        Directory.CreateDirectory(_tempDirectory);
+        var executable = Path.Combine(_tempDirectory, "cheatengine.exe");
+        File.WriteAllBytes(executable, Array.Empty<byte>());
+        var configuration = new Mock<IGameConfiguration>();
+        configuration.Setup(provider => provider.Read()).Returns(new AppConfig
+        {
+            CheatEngine = new CheatEngineSettings { Executable = executable }
+        });
+        var reads = 0;
+        var controller = new CheatEngineSpeedController(configuration.Object,
+            NullLogger<CheatEngineSpeedController>.Instance, _tempDirectory, CaptureLaunch,
+            _ => ++reads == 1 ? 10 : null);
+
+        Assert.False(controller.ApplySpeed(4321, 2));
+        Assert.Null(launchInfo);
+        Assert.Empty(Directory.EnumerateFiles(_tempDirectory, "speed-*"));
     }
 
     [Fact]
@@ -275,7 +371,7 @@ public sealed class CheatEngineSpeedControllerTests : IDisposable
         var logger = new Mock<ILogger<CheatEngineSpeedController>>();
         var launches = 0;
         var controller = new CheatEngineSpeedController(configuration.Object, logger.Object,
-            _tempDirectory, _ => launches++);
+            _tempDirectory, _ => new(++launches, 1));
 
         Assert.False(controller.ApplySpeed(4321, 1.5));
 
@@ -300,7 +396,7 @@ public sealed class CheatEngineSpeedControllerTests : IDisposable
             startInfo =>
             {
                 launchInfo = startInfo;
-                launches++;
+                return new(++launches, 1);
             });
 
         var launched = controller.ApplySpeed(4321, 2);
@@ -308,6 +404,12 @@ public sealed class CheatEngineSpeedControllerTests : IDisposable
         Assert.False(launched);
         Assert.Equal(0, launches);
         Assert.False(Directory.Exists(_tempDirectory));
+    }
+
+    private CheatEngineLaunchRegistry.ProcessIdentity CaptureLaunch(ProcessStartInfo info)
+    {
+        launchInfo = info;
+        return new(123, 456);
     }
 
     public void Dispose()
