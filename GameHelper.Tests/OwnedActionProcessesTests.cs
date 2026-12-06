@@ -40,6 +40,7 @@ public sealed class OwnedActionProcessesTests : IDisposable
         Assert.Single(File.ReadAllLines(Path.Combine(_root, "first.started")));
         Manager.Run("other", Script("other"));
         var other = Ready("other");
+        Assert.Equal(1, KeeperCount());
         using var user = Process.Start(new ProcessStartInfo(action.Path)
         { Arguments = "-NoProfile -NonInteractive -Command \"Start-Sleep 120\"", UseShellExecute = false, CreateNoWindow = true })!;
         _pids.Add(user.Id);
@@ -112,11 +113,30 @@ public sealed class OwnedActionProcessesTests : IDisposable
         try { using var process = Process.GetProcessById(pid); return process.HasExited; }
         catch (ArgumentException) { return true; }
     }
+    private int KeeperCount()
+    {
+        var directory = Path.Combine(_root, "registry") + Path.DirectorySeparatorChar;
+        var count = 0;
+        foreach (var process in Process.GetProcesses())
+        {
+            using (process)
+            {
+                try
+                {
+                    if (!process.ProcessName.StartsWith("GameHelper.ActionKeeper.", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (process.MainModule?.FileName?.StartsWith(directory, StringComparison.OrdinalIgnoreCase) == true) count++;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            }
+        }
+        return count;
+    }
     public void Dispose()
     {
         foreach (var game in new[] { "game", "other" }) { try { Manager.EndGame(game); } catch { } }
         foreach (var pid in _pids.Distinct())
             try { using var process = Process.GetProcessById(pid); if (!process.HasExited) { process.Kill(true); process.WaitForExit(5000); } } catch (ArgumentException) { }
+        Assert.True(SpinWait.SpinUntil(() => KeeperCount() == 0, TimeSpan.FromSeconds(8)), "Empty keeper did not exit");
         Directory.Delete(_root, true);
     }
 }

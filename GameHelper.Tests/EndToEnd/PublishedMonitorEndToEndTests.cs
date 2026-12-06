@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Pipes;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
@@ -26,12 +27,79 @@ namespace GameHelper.Tests.EndToEnd;
 /// 断言只匹配 ASCII 子串以兼容 GBK/UTF-8 输出。
 /// </summary>
 [Collection("ETW")]
-public sealed class PublishedMonitorEndToEndTests(ITestOutputHelper output)
+public sealed partial class PublishedMonitorEndToEndTests(ITestOutputHelper output)
 {
     private const string ProbeDataKey = "gh_e2e_probe";
     private const string ProbeExeName = "gh-e2e-probe.exe";
     private static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan PersistTimeout = TimeSpan.FromSeconds(75);
+
+    [WindowsOnlyFact]
+    public async Task LibraryListRemainsReadableWhilePublishedLaunchWaitsForAction()
+    {
+        if (!TryGuard(out var exePath)) return;
+        using var sandbox = CreateSandbox();
+        var entered = Path.Combine(sandbox.RootDir, "action-entered");
+        var release = Path.Combine(sandbox.RootDir, "action-release");
+        var action = Path.Combine(sandbox.RootDir, "gh-wait-action.exe");
+        File.Copy(sandbox.ProbeExePath, action);
+        var config = new YamlConfigProvider(sandbox.ConfigPath);
+        config.Change(settings =>
+        {
+            settings.Games[0].Launch = new() { Target = sandbox.ProbeExePath, Arguments = "1" };
+            settings.Games[0].Actions = [new() { When = "beforeLaunch", Type = "run", Path = action,
+                Arguments = $"\"{entered}\" \"{release}\"", Wait = true }];
+        });
+        using var app = StartApp(exePath!, sandbox);
+        try
+        {
+            await WaitUntilOutputAsync(app, sandbox, value => value.Contains("GameAutomationService started"), ReadyTimeout, "library ready");
+            var client = new GameLibraryPipe(sandbox.ConfigPath);
+            var request = new GameLibraryRequest { Operation = GameLibraryOperation.Launch, DataKey = ProbeDataKey };
+            var timer = Stopwatch.StartNew();
+            var launch = client.ExecuteAsync(request);
+            try
+            {
+                await WaitUntilAsync(() => File.Exists(entered), ReadyTimeout, "pre-launch action waiting for release");
+                var listStart = timer.Elapsed.TotalMilliseconds;
+                var legacy = Environment.GetEnvironmentVariable("GAMEHELPER_MEASURE_LEGACY_LIST") == "1";
+                var listName = legacy ? GameLibraryPipe.NameFor(sandbox.ConfigPath) : GameLibraryPipe.ListNameFor(sandbox.ConfigPath);
+                using var pipe = new NamedPipeClientStream(".", listName, PipeDirection.InOut, PipeOptions.Asynchronous);
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                try { await pipe.ConnectAsync(2000, deadline.Token); }
+                finally { output.WriteLine($"List connect attempt: {timer.Elapsed.TotalMilliseconds - listStart:F2} ms; connected: {pipe.IsConnected}"); }
+                GameLibraryPipe.EnsurePipeOwnedByCurrentUser(pipe);
+                await GameLibraryPipe.WriteAsync(pipe, new GameLibraryRequest { Operation = GameLibraryOperation.List }, deadline.Token);
+                var list = await GameLibraryPipe.ReadAsync<GameLibraryResponse>(pipe, deadline.Token);
+                Assert.True(list.Success, list.Error);
+                Assert.Equal(ProbeDataKey, Assert.Single(list.Games).Config.DataKey);
+                Assert.False(launch.IsCompleted);
+                output.WriteLine($"List response before releasing action: {timer.Elapsed.TotalMilliseconds - listStart:F2} ms");
+
+                var desktopList = await client.ExecuteAsync(new() { Operation = GameLibraryOperation.List }, deadline.Token);
+                Assert.True(desktopList.Success, desktopList.Error);
+                Assert.False(launch.IsCompleted);
+                using var readOnly = new NamedPipeClientStream(".", listName, PipeDirection.InOut, PipeOptions.Asynchronous);
+                await readOnly.ConnectAsync(2000, deadline.Token);
+                await GameLibraryPipe.WriteAsync(readOnly, request, deadline.Token);
+                var rejected = await GameLibraryPipe.ReadAsync<GameLibraryResponse>(readOnly, deadline.Token);
+                Assert.False(rejected.Success);
+                Assert.Equal("此连接仅支持读取游戏列表。", rejected.Error);
+
+                using var secondOperation = new NamedPipeClientStream(".", GameLibraryPipe.NameFor(sandbox.ConfigPath), PipeDirection.InOut, PipeOptions.Asynchronous);
+                await Assert.ThrowsAsync<TimeoutException>(() => secondOperation.ConnectAsync(2000, deadline.Token));
+                Assert.False(launch.IsCompleted);
+            }
+            finally
+            {
+                File.WriteAllText(release, "go");
+                var result = await launch;
+                Assert.True(result.Success, result.Error);
+                output.WriteLine($"Total launch IPC including action wait: {timer.Elapsed.TotalMilliseconds:F2} ms");
+            }
+        }
+        finally { StopAppAndSweepSessions(app); }
+    }
 
     [WindowsOnlyFact]
     public async Task ControllerCompanion_PublishedLaunchStartsReusesAndStopsHelperWhenDisabled()
@@ -716,7 +784,21 @@ public sealed class PublishedMonitorEndToEndTests(ITestOutputHelper output)
             """);
         // A console-subsystem fake game would open a window through the real game launcher.
         var source = Path.Combine(sandbox.RootDir, "windowless-probe.cs");
-        File.WriteAllText(source, "using System; using System.Threading; class Probe { static void Main(string[] args) { Thread.Sleep(int.Parse(args[0]) * 1000); } }");
+        File.WriteAllText(source, """
+            using System;
+            using System.Diagnostics;
+            using System.IO;
+            using System.Threading;
+            class Probe {
+                static int Main(string[] args) {
+                    if (args.Length == 1) { Thread.Sleep(int.Parse(args[0]) * 1000); return 0; }
+                    File.AppendAllText(args[0], Process.GetCurrentProcess().Id + Environment.NewLine);
+                    var wait = Stopwatch.StartNew();
+                    while (!File.Exists(args[1]) && wait.ElapsedMilliseconds < (args.Length == 3 ? int.Parse(args[2]) * 1000 : 20000)) Thread.Sleep(20);
+                    return File.Exists(args[1]) ? 0 : 1;
+                }
+            }
+            """);
         var compile = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe"))
         { UseShellExecute = false, CreateNoWindow = true };
         foreach (var argument in new[] { "/nologo", "/target:winexe", "/out:" + sandbox.ProbeExePath, source }) compile.ArgumentList.Add(argument);
@@ -834,6 +916,14 @@ public sealed class PublishedMonitorEndToEndTests(ITestOutputHelper output)
 
     private sealed class AppHandle(Process process) : IDisposable
     {
+        internal int Id => process.Id;
+        internal async Task KillRootAsync()
+        {
+            process.Kill(entireProcessTree: false);
+            using var deadline = new CancellationTokenSource(ReadyTimeout);
+            await process.WaitForExitAsync(deadline.Token);
+        }
+
         public void Kill()
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); }

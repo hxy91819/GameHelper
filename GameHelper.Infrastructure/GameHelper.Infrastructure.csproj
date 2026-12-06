@@ -20,9 +20,26 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Remove="Processes\ActionKeeperProgram.cs" />
     <EmbeddedResource Include="Storage\Sqlite\Migrations\*.sql" />
     <EmbeddedResource Include="Controllers\CheatEngineSpeed.lua" />
     <EmbeddedResource Include="Notifications\gamehelper-tray.ico" />
   </ItemGroup>
+
+  <!-- Compile a tiny standalone Windows inbox-.NET-Framework helper at build time. Embed it
+       so the runtime can place it outside the atomically swapped release directory. -->
+  <Target Name="CompileActionKeeper" Inputs="Processes\ActionKeeperProgram.cs;$(MSBuildProjectFullPath)"
+          Outputs="$(IntermediateOutputPath)GameHelper.ActionKeeper.exe">
+    <PropertyGroup>
+      <ActionKeeperFramework>$(SystemRoot)\Microsoft.NET\Framework64\v4.0.30319</ActionKeeperFramework>
+    </PropertyGroup>
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <Exec Command="dotnet &quot;$(MSBuildBinPath)\Roslyn\bincore\csc.dll&quot; /nologo /noconfig /nostdlib+ /target:winexe /optimize+ /deterministic+ /pathmap:&quot;$(MSBuildProjectDirectory)=/_&quot; /r:&quot;$(ActionKeeperFramework)\mscorlib.dll&quot; /r:&quot;$(ActionKeeperFramework)\System.dll&quot; /r:&quot;$(ActionKeeperFramework)\System.Core.dll&quot; /out:&quot;$(IntermediateOutputPath)GameHelper.ActionKeeper.exe&quot; &quot;Processes\ActionKeeperProgram.cs&quot;" />
+  </Target>
+  <Target Name="EmbedActionKeeper" BeforeTargets="AssignTargetPaths" DependsOnTargets="CompileActionKeeper">
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)GameHelper.ActionKeeper.exe" LogicalName="GameHelper.ActionKeeper.exe" />
+    </ItemGroup>
+  </Target>
 
 </Project>

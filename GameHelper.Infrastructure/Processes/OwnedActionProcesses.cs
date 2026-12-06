@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -41,27 +40,23 @@ internal sealed class OwnedActionProcesses
                 }
             }
             if (!File.Exists(action.Path)) throw new ArgumentException($"动作程序不存在：{action.Path}");
-            var name = "Local\\GameHelper.Action." + Guid.NewGuid().ToString("N");
+            var id = Guid.NewGuid();
+            var name = "Local\\GameHelper.Action." + id.ToString("N");
             using var job = CreateJobObject(IntPtr.Zero, name);
             if (job.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
             var owned = new Entry(name, identity, action.StopOnGameExit == true);
             entries.Add(owned);
             Write(file, entries); // Durable before resuming: restart can recover ownership.
-            using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, name + ".ready");
-            using var go = new EventWaitHandle(false, EventResetMode.ManualReset, name + ".go");
-            using var keeper = StartKeeper(name);
             try
             {
-                if (!ready.WaitOne(TimeSpan.FromSeconds(15)))
-                    throw new TimeoutException("配套进程托管启动超时。");
-                StartSuspendedInJob(job, action);
-                go.Set();
+                using var go = new EventWaitHandle(false, EventResetMode.ManualReset, name + ".go");
+                ActionKeeperClient.Hold(_directory, id);
+                try { StartSuspendedInJob(job, action); }
+                finally { go.Set(); }
             }
             catch
             {
                 // Cleanup steps are independent; preserve the original launch failure.
-                try { go.Set(); } catch { }
-                try { if (!keeper.HasExited) keeper.Kill(); } catch { }
                 try
                 {
                     if (TerminateJobObject(job, 1))
@@ -73,7 +68,7 @@ internal sealed class OwnedActionProcesses
                 catch { /* Retain durable ownership if cleanup cannot complete. */ }
                 throw;
             }
-            // No KILL_ON_JOB_CLOSE: jobs live while their processes do, across host restarts.
+            // No KILL_ON_JOB_CLOSE. The independent keeper also preserves reopening by name.
         }
     }
 
@@ -116,51 +111,6 @@ internal sealed class OwnedActionProcesses
     // The registry is same-user ownership metadata, not a privilege boundary: its owner
     // already controls these processes. Job names are generated here, never from action arguments.
     private sealed record Entry(string Name, string Identity, bool StopOnExit);
-
-    // A tiny windowless OS PowerShell keeper holds the named job handle across runtime updates.
-    // It loads no GameHelper binaries, so it cannot lock the atomically replaced publish directory.
-    private static Process StartKeeper(string name)
-    {
-        const string template = """
-            $ErrorActionPreference = 'Stop'
-            Add-Type -TypeDefinition @'
-            using System;
-            using System.Runtime.InteropServices;
-            public static class ActionJobKeeper {
-                [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr OpenJobObject(uint a, bool i, string n);
-                [DllImport("kernel32.dll")] public static extern bool QueryInformationJobObject(IntPtr j, int c, IntPtr b, int l, IntPtr r);
-                [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
-            }
-            '@
-            $job = [ActionJobKeeper]::OpenJobObject(4, $false, '__NAME__')
-            if ($job -eq [IntPtr]::Zero) { exit 1 }
-            $ready = [Threading.EventWaitHandle]::OpenExisting('__NAME__.ready')
-            $go = [Threading.EventWaitHandle]::OpenExisting('__NAME__.go')
-            $buffer = [Runtime.InteropServices.Marshal]::AllocHGlobal(48)
-            try {
-                $null = $ready.Set()
-                if (-not $go.WaitOne(30000)) { exit 2 }
-                do {
-                    if (-not [ActionJobKeeper]::QueryInformationJobObject($job, 1, $buffer, 48, [IntPtr]::Zero)) { exit 3 }
-                    if ([Runtime.InteropServices.Marshal]::ReadInt32($buffer, 40) -eq 0) { break }
-                    Start-Sleep -Milliseconds 500
-                } while ($true)
-            } finally {
-                [Runtime.InteropServices.Marshal]::FreeHGlobal($buffer)
-                $null = [ActionJobKeeper]::CloseHandle($job)
-                $ready.Dispose(); $go.Dispose()
-            }
-            """;
-        var script = template.Replace("__NAME__", name);
-        var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
-            "WindowsPowerShell", "v1.0", "powershell.exe"))
-        { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
-        start.ArgumentList.Add("-NoProfile");
-        start.ArgumentList.Add("-NonInteractive");
-        start.ArgumentList.Add("-EncodedCommand");
-        start.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
-        return Process.Start(start) ?? throw new InvalidOperationException("无法启动配套进程托管。");
-    }
 
     private static SafeFileHandle OpenJob(string name)
     {
