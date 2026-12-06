@@ -4,6 +4,9 @@
 
 | 日期 | 要求 | 狀態 | 結果 | 材料 |
 | --- | --- | --- | --- | --- |
+| 12-06 | 实测 ETW 突发交付和 SQLite 启动前读取，再决定是否优化 | 完成 | ETW 身份探测 P95 0.035 ms，延迟主要在事件到达读线程前。SQLite 查询 P95 冷读 4.21 ms、热读 1.74 ms、WAL 写入争用下 0.89 ms。两项均无证据支持另开实现票 | [基线与复测](../reviews/2026-12-06-runtime-performance-baselines.md)，[#51](https://github.com/hxy91819/GameHelper/issues/51)，[#52](https://github.com/hxy91819/GameHelper/issues/52) |
+| 12-06 | 降低托管配套程序首次启动开销，慢动作期间游戏库列表仍可读 | 完成 | 同机隔离 3 项动作首启 P95 827.6 → 88.7 ms，守护 3 → 1。保留重启复用与进程树清理。挂起动作后的独立列表请求从连接超时变为释放前成功 | [发布版回归及对照记录](../reviews/2026-12-06-companion-performance.md)，[#47](https://github.com/hxy91819/GameHelper/issues/47)，[#48](https://github.com/hxy91819/GameHelper/issues/48) |
+| 12-06 | 私人收藏密码验证与保存不阻塞窗口 | 完成 | 桌面和主机后台串行执行，重复提交被拦截，关闭或离开后的结果不会解锁。保留 PBKDF2 强度和凭据格式，隔离 WPF 回归覆盖取消、错误和成功 | [私人收藏说明](../guides/game-library.md#私人收藏--默认隐藏)，[#50](https://github.com/hxy91819/GameHelper/issues/50) |
 | 11-12 | 私人收藏改成需要密码才能用 | 完成 | 首次进入设置 4–32 位字母或数字密码，桌面与主机进入前验证、离开即重新锁定；未设密码拒绝新增私人标记；PBKDF2 加盐哈希只存本机，不进 SQLite/备份/sync；构建 0 错误，隔离数据全量 1340 过/5 既有跳过，WPF 设置/输入/错误态截图核对，直接部署 PID 32068，无控制台、数据/ETW/IPC 健康 | commit 648ddcc；[游戏库说明](../guides/game-library.md#私人收藏--默认隐藏) |
 | 11-09 | 海报任务可以按 auto 权限重新启动 | 採納 | 默认配置确认已为 auto；停止原运行回合后在同一线程以 auto 续跑，保留任务上下文与已完成工作 | BB 线程 thr_263gxu3yuw；會話回覆 11-09 |
 | 11-09 | 放大页面时海报保持默认尺寸，用更多列容纳更多游戏 | 完成 | 海报固定 164×246，窄/默认/宽窗口 3/4/7 列且末行不拉伸；构建通过，全量 1391 过/5 既有跳过、新产物端到端 10 过/2 既有跳过，独立审查 clean；已直接更新本机，PID 12612，后台无控制台、权限/数据/ETW 与 IPC 健康，父线程复核存活、无控制台和 IPC 成功 | commit 5309645；BB 线程 thr_263gxu3yuw；审查 thr_u3ws95zcqp；[游戏库说明](../guides/game-library.md) |
@@ -29,6 +32,8 @@
 | 10-28 | 双击海报启动游戏；启动后窗口让出焦点，让游戏到最前面 | 完成 | 网格/列表海报双击走启动按钮同一命令；Desktop 与后台启动前放开前台锁，成功后最小化；置前效果待真机确认 | commit 6c19353 |
 
 ### 历史验证记录（由工作簿移入，原文保留）
+
+2026-12-06 [后续性能优化 #46](https://github.com/hxy91819/GameHelper/issues/46)：`dotnet build GameHelper.sln` 0 错误。在隔离数据目录中对新发布产物执行 `dotnet test GameHelper.sln`，1,436 通过、6 项可选用例跳过。`verify-on-machine.ps1 -SkipDeploy -VerifyRuntime` 通过隔离 ETW、库 IPC、两次强杀续算及离线降级检查。独立复审通过，`verify-on-machine.ps1 -SkipVerify -Restart` 原子部署并启动无控制台后台，权限、数据目录、ETW、库 IPC 检查均通过。ETW/SQLite 探针未修改生产逻辑。
 
 2026-11-09 海报部署验收备注：部署脚本日志输出 `Deploy complete`，外层包装进程因继承句柄未释放被结束并返回 -1；独立健康探针、无控制台探针与库 IPC 均通过，父线程再核实 PID 12612 的部署路径、无控制台与 IPC 就绪。部署按先部署后提交策略执行，manifest 保留部署前 HEAD 5455793 和当时 dirty files；功能最终提交为 5309645，无关 dirty files 仅为存档技能与文档，未混入其他产品代码。
 

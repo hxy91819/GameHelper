@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Reuse the repository's existing test-only InternalsVisibleTo boundary. -->
+    <AssemblyName>GameHelper.Tests</AssemblyName>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableNETAnalyzers>false</EnableNETAnalyzers>
+    <RunAnalyzers>false</RunAnalyzers>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../GameHelper.Desktop/GameHelper.Desktop.csproj" />
+    <Resource Include="../../../GameHelper.Desktop/Assets/gamehelper.ico" Link="Assets/gamehelper.ico" />
+  </ItemGroup>
+</Project>

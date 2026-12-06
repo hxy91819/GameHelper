@@ -1,9 +1,10 @@
 # GameHelper 主机模式：手柄选游戏与启动、手柄支持标记
 
-更新：2026-10-30；逐项状态、结果与材料见[要求帐](console-mode-要求帳.md)。
+更新：2026-12-06；逐项状态、结果与材料见[要求帐](console-mode-要求帳.md)。
 
 ## 路线
 
+- [x] 12-06 主机模式列表刷新：列表无变化时保留海报与选中项，启动跟踪和评分邀请仍照常更新。[WPF 回归与性能对照](../reviews/2026-12-06-console-shelf-refresh.md)
 - [x] 阶段 2：GitHub 现成组件调研，结论见 [调研](../research/console-mode-survey.md)，main b49f174
 - [x] 阶段 3a：主机模式 HTML 原型（分支 proto/console-mode 216c0ef），用户授权管家定方案
 - [x] 阶段 4a：手柄输入层（SDL3-CS，强制关增强报告，单设备仲裁可接管，失焦释放），游戏库可手柄选择与启动，CI 绿，main a1a605d
