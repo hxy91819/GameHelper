@@ -671,6 +671,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
     }
     public void Dispose()
     {
+        PrivateCollection.Lock();
         _elapsedTimer?.Stop();
         _journalStore.Saved -= OnJournalSaved;
         Statistics.Dispose();

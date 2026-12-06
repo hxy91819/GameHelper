@@ -7,6 +7,7 @@ internal sealed class WindowControllerInput : IDisposable
 {
     private static WindowControllerInput? owner;
     private readonly Window window;
+    private readonly Application? application = Application.Current;
     private readonly Action<IReadOnlyList<ControllerAction>> receive;
     private readonly Action<string> error;
     private readonly bool modals;
@@ -20,7 +21,7 @@ internal sealed class WindowControllerInput : IDisposable
         this.window = window; this.receive = receive; this.error = error; this.modals = modals;
         window.Activated += Changed; window.Deactivated += Changed; window.StateChanged += Changed;
         window.IsVisibleChanged += VisibilityChanged;
-        Application.Current.Activated += Changed; Application.Current.Deactivated += Changed;
+        if (application is not null) { application.Activated += Changed; application.Deactivated += Changed; }
         timer.Tick += Tick; Update();
     }
     private bool Foreground => window.WindowState != WindowState.Minimized &&
@@ -59,6 +60,6 @@ internal sealed class WindowControllerInput : IDisposable
         disposed = true; Stop(); timer.Tick -= Tick;
         window.Activated -= Changed; window.Deactivated -= Changed; window.StateChanged -= Changed;
         window.IsVisibleChanged -= VisibilityChanged;
-        Application.Current.Activated -= Changed; Application.Current.Deactivated -= Changed;
+        if (application is not null) { application.Activated -= Changed; application.Deactivated -= Changed; }
     }
 }

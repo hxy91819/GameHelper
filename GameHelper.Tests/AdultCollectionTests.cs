@@ -151,7 +151,7 @@ public sealed class AdultCollectionTests
             Assert.False(saved.Task.IsCompleted);
             Assert.False(new PrivateCollectionPasswordStore(path).HasPassword);
 
-            model.PrivateCollection.SetPassword("abcd12");
+            await model.PrivatePasswords.SetAsync("abcd12");
             model.SaveCommand.Execute(null);
             var request = await saved.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.True(request.Game!.Adult);
@@ -172,13 +172,17 @@ public sealed class AdultCollectionTests
             using var model = new LibraryViewModel(backend.Object, path, new SteamPosterLibrary(path, allowNetwork: false));
             await model.RefreshAsync();
             Assert.False(model.PrivateCollection.IsUnlocked);
-            model.PrivateCollection.SetPassword("abcd12");
+            await model.PrivatePasswords.SetAsync("abcd12");
+            var generation = model.PrivateCollection.UnlockGeneration;
+            Assert.True(await model.PrivatePasswords.VerifyAsync("abcd12"));
+            Assert.True(model.PrivateCollection.TryCompleteUnlock(generation));
             model.SetGenre(LibraryViewModel.AdultCollection);
             Assert.True(model.PrivateCollection.IsUnlocked);
             model.SetGenre(null);
             Assert.False(model.PrivateCollection.IsUnlocked);
             model.SetGenre(LibraryViewModel.AdultCollection);
-            Assert.False(model.PrivateCollection.TryUnlock("wrong"));
+            Assert.False(await model.PrivatePasswords.VerifyAsync("wrong"));
+            Assert.False(model.PrivateCollection.TryCompleteUnlock(generation));
             model.SetGenre(null);
         }
         finally { Directory.Delete(root, true); }

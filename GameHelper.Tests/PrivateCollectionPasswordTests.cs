@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.Json;
 using GameHelper.Desktop;
 
 namespace GameHelper.Tests;
@@ -12,43 +13,51 @@ public sealed class PrivateCollectionPasswordTests : IDisposable
     public PrivateCollectionPasswordTests() => Directory.CreateDirectory(_root);
 
     [Fact]
-    public void MissingFileMeansNoPasswordAndReadOnlyCannotWrite()
+    public async Task MissingFileMeansNoPasswordAndReadOnlyCannotWrite()
     {
         var store = new PrivateCollectionPasswordStore(Config);
         Assert.False(store.HasPassword);
         Assert.True(store.CanPersist);
         var readOnly = new PrivateCollectionPasswordStore(Config, readOnly: true);
         Assert.False(readOnly.CanPersist);
-        Assert.Throws<InvalidOperationException>(() => readOnly.Set("abcd"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => readOnly.SetAsync("abcd"));
         var noPath = new PrivateCollectionPasswordStore(null);
         Assert.False(noPath.CanPersist);
-        Assert.Throws<InvalidOperationException>(() => noPath.Set("abcd"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => noPath.SetAsync("abcd"));
     }
 
     [Fact]
-    public void SetupStoresOnlyASaltedHashAndVerificationIsCaseInsensitive()
+    public async Task SetupStoresOnlyASaltedHashInTheExistingFormatAndVerificationIsCaseInsensitive()
     {
         var store = new PrivateCollectionPasswordStore(Config);
-        store.Set("AbC123");
+        await store.SetAsync("AbC123");
         Assert.True(store.HasPassword);
         var json = File.ReadAllText(CredentialPath);
         Assert.DoesNotContain("AbC123", json, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("\"Salt\"", json); Assert.Contains("\"Hash\"", json);
+        using var credential = JsonDocument.Parse(json);
+        Assert.Equal(1, credential.RootElement.GetProperty("Version").GetInt32());
+        Assert.Equal(210_000, credential.RootElement.GetProperty("Iterations").GetInt32());
+        Assert.Equal(16, credential.RootElement.GetProperty("Salt").GetBytesFromBase64().Length);
+        Assert.Equal(32, credential.RootElement.GetProperty("Hash").GetBytesFromBase64().Length);
 
         var reopened = new PrivateCollectionPasswordStore(Config);
         Assert.True(reopened.HasPassword);
-        Assert.True(reopened.Verify("abc123"));
-        Assert.True(reopened.Verify("ABC123"));
-        Assert.False(reopened.Verify("abc124"));
-        Assert.False(reopened.Verify(""));
+        Assert.True(await reopened.VerifyAsync("abc123"));
+        Assert.True(await reopened.VerifyAsync("ABC123"));
+        Assert.False(await reopened.VerifyAsync("abc124"));
+        Assert.False(await reopened.VerifyAsync(""));
 
         var access = new PrivateCollectionAccess(reopened);
         Assert.False(access.IsUnlocked);
-        Assert.False(access.TryUnlock("wrong"));
-        Assert.True(access.TryUnlock("abc123"));
+        var generation = access.UnlockGeneration;
+        Assert.False(await reopened.VerifyAsync("wrong"));
+        Assert.False(access.IsUnlocked);
+        Assert.True(await reopened.VerifyAsync("abc123"));
+        Assert.True(access.TryCompleteUnlock(generation));
         Assert.True(access.IsUnlocked);
         access.Lock();
         Assert.False(access.IsUnlocked);
+        Assert.False(access.TryCompleteUnlock(generation));
     }
 
     [Theory]
@@ -63,49 +72,44 @@ public sealed class PrivateCollectionPasswordTests : IDisposable
         Assert.Equal(valid, PrivateCollectionPasswordStore.Validate(password) is null);
 
     [Fact]
-    public void ChangeAndRemoveRequireTheCurrentPassword()
+    public async Task ChangeAndRemoveRequireTheCurrentPassword()
     {
-        var access = new PrivateCollectionAccess(new PrivateCollectionPasswordStore(Config));
-        access.SetPassword("oldpass");
-        Assert.Throws<ArgumentException>(() => access.ChangePassword("wrong", "newpass"));
-        Assert.True(access.Store.Verify("oldpass"));
-        access.ChangePassword("OLDPASS", "newpass");
-        Assert.False(access.Store.Verify("oldpass"));
-        Assert.True(access.Store.Verify("NEWPASS"));
-        Assert.True(access.IsUnlocked);
-        Assert.Throws<ArgumentException>(() => access.RemovePassword("wrong"));
-        Assert.True(access.Store.HasPassword);
-        access.RemovePassword("newpass");
-        Assert.False(access.Store.HasPassword);
+        var store = new PrivateCollectionPasswordStore(Config);
+        await store.SetAsync("oldpass");
+        await Assert.ThrowsAsync<ArgumentException>(() => store.ChangeAsync("wrong", "newpass"));
+        Assert.True(await store.VerifyAsync("oldpass"));
+        await store.ChangeAsync("OLDPASS", "newpass");
+        Assert.False(await store.VerifyAsync("oldpass"));
+        Assert.True(await store.VerifyAsync("NEWPASS"));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.ClearAsync("wrong"));
+        Assert.True(store.HasPassword);
+        await store.ClearAsync("newpass");
+        Assert.False(store.HasPassword);
         Assert.False(File.Exists(CredentialPath));
-        Assert.True(access.IsUnlocked);
     }
 
     [Fact]
-    public void FormExplainsValidationAndWrongPasswordWithoutClosingTheCollection()
+    public async Task FormExplainsValidationAndWrongPassword()
     {
-        var access = new PrivateCollectionAccess(new PrivateCollectionPasswordStore(Config));
-        var form = new PrivateCollectionPasswordForm(access);
-        Assert.False(form.Setup("abc", "abc"));
+        var store = new PrivateCollectionPasswordStore(Config);
+        var form = new PrivateCollectionPasswordForm(store);
+        Assert.False(await form.SetupAsync("abc", "abc"));
         Assert.Contains("4–32", form.Error);
-        Assert.False(form.Setup("abcd", "abce"));
+        Assert.False(await form.SetupAsync("abcd", "abce"));
         Assert.Contains("不一致", form.Error);
-        Assert.True(form.Setup("abcd", "ABCD"));
-        Assert.True(access.IsUnlocked);
+        Assert.True(await form.SetupAsync("abcd", "ABCD"));
 
-        access.Lock();
-        Assert.False(form.Unlock(""));
+        Assert.False(await form.UnlockAsync(""));
         Assert.Contains("请输入密码", form.Error);
-        Assert.False(form.Unlock("wrong"));
+        Assert.False(await form.UnlockAsync("wrong"));
         Assert.Contains("不正确", form.Error);
-        Assert.False(access.IsUnlocked);
-        Assert.True(form.Unlock("AbCd"));
+        Assert.True(await form.UnlockAsync("AbCd"));
 
-        Assert.False(form.Change("bad", "next1", "next1"));
+        Assert.False(await form.ChangeAsync("bad", "next1", "next1"));
         Assert.Contains("当前密码", form.Error);
-        Assert.True(form.Change("abcd", "next1", "NEXT1"));
-        Assert.True(form.Remove("next1"));
-        Assert.False(access.Store.HasPassword);
+        Assert.True(await form.ChangeAsync("abcd", "next1", "NEXT1"));
+        Assert.True(await form.RemoveAsync("next1"));
+        Assert.False(store.HasPassword);
     }
 
     [Fact]

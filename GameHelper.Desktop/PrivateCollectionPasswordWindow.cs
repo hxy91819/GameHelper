@@ -16,11 +16,15 @@ internal sealed class PrivateCollectionPasswordWindow : Window
     private readonly PasswordBox _confirm = Field("确认新密码");
     private readonly TextBlock _error = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
     private readonly StackPanel _panel = new() { Margin = new(24) };
+    private readonly List<Button> _submitButtons = [];
+    private readonly CancellationTokenSource _lifetime = new();
+    private bool _busy;
+    private bool _closed;
 
     internal PrivateCollectionPasswordWindow(PrivateCollectionAccess access, PrivateCollectionPasswordMode mode)
     {
         _access = access;
-        _form = new(access);
+        _form = new(access.Store);
         Title = "私人收藏 · 密码";
         Width = 440;
         SizeToContent = SizeToContent.Height;
@@ -32,6 +36,12 @@ internal sealed class PrivateCollectionPasswordWindow : Window
         Content = _panel;
         if (mode == PrivateCollectionPasswordMode.Enter) BuildEnter();
         else BuildManage();
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _lifetime.Cancel();
+            if (!_busy) _lifetime.Dispose();
+        };
     }
 
     internal PasswordBox CurrentPassword => _current;
@@ -44,8 +54,7 @@ internal sealed class PrivateCollectionPasswordWindow : Window
     {
         var dialog = new PrivateCollectionPasswordWindow(access,
             access.HasPassword ? PrivateCollectionPasswordMode.Enter : PrivateCollectionPasswordMode.Setup) { Owner = owner };
-        dialog.ShowDialog();
-        return access.IsUnlocked;
+        return dialog.ShowDialog() == true && access.IsUnlocked;
     }
 
     internal static void Manage(Window owner, PrivateCollectionAccess access) =>
@@ -94,33 +103,62 @@ internal sealed class PrivateCollectionPasswordWindow : Window
         _next.MaxLength = _confirm.MaxLength = PrivateCollectionPasswordStore.MaximumLength;
     }
 
-    private void OnUnlock(object sender, RoutedEventArgs e)
-    {
-        if (_form.Unlock(_current.Password)) { DialogResult = true; return; }
-        Fail(_form.Error!);
-        _current.Clear();
-        _current.Focus();
-    }
+    private async void OnUnlock(object sender, RoutedEventArgs e) =>
+        await SubmitAsync(token => _form.UnlockAsync(_current.Password, token), "正在验证密码…", clearRejectedPassword: true);
 
-    private void OnSetup(object sender, RoutedEventArgs e)
-    {
-        if (_form.Setup(_next.Password, _confirm.Password)) DialogResult = true;
-        else Fail(_form.Error!);
-    }
+    private async void OnSetup(object sender, RoutedEventArgs e) =>
+        await SubmitAsync(token => _form.SetupAsync(_next.Password, _confirm.Password, token), "正在保存密码…");
 
-    private void OnChange(object sender, RoutedEventArgs e)
-    {
-        if (_form.Change(_current.Password, _next.Password, _confirm.Password)) DialogResult = true;
-        else Fail(_form.Error!);
-    }
+    private async void OnChange(object sender, RoutedEventArgs e) =>
+        await SubmitAsync(token => _form.ChangeAsync(_current.Password, _next.Password, _confirm.Password, token), "正在保存密码…");
 
-    private void OnRemove(object sender, RoutedEventArgs e)
+    private async void OnRemove(object sender, RoutedEventArgs e)
     {
+        if (_busy || _closed) return;
         if (_current.Password.Length == 0) { Fail("请输入当前密码。"); return; }
         if (MessageBox.Show(this, "取消后进入私人收藏不再需要密码，确定吗？", "私人收藏密码",
             MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-        if (_form.Remove(_current.Password)) DialogResult = true;
-        else Fail(_form.Error!);
+        await SubmitAsync(token => _form.RemoveAsync(_current.Password, token), "正在取消密码保护…");
+    }
+
+    private async Task SubmitAsync(Func<CancellationToken, Task<bool>> operation, string pending, bool clearRejectedPassword = false)
+    {
+        if (_busy || _closed) return;
+        var generation = _access.UnlockGeneration;
+        var token = _lifetime.Token;
+        var focusPassword = false;
+        SetBusy(true);
+        _error.Text = pending;
+        try
+        {
+            var accepted = await operation(token);
+            if (_closed) return;
+            if (accepted)
+            {
+                if (_access.TryCompleteUnlock(generation)) DialogResult = true;
+                else Close();
+                return;
+            }
+            Fail(_form.Error!);
+            if (clearRejectedPassword) { _current.Clear(); focusPassword = true; }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally
+        {
+            if (_closed) _lifetime.Dispose();
+            else
+            {
+                SetBusy(false);
+                if (focusPassword) _current.Focus();
+            }
+        }
+    }
+
+    private void SetBusy(bool busy)
+    {
+        _busy = busy;
+        _current.IsEnabled = _next.IsEnabled = _confirm.IsEnabled = !busy;
+        foreach (var button in _submitButtons) button.IsEnabled = !busy;
     }
 
     private void Fail(string message) => _error.Text = message;
@@ -158,6 +196,7 @@ internal sealed class PrivateCollectionPasswordWindow : Window
         {
             var button = new Button { Content = text, Margin = new Thickness(8, 0, 0, 0), MinWidth = 96, IsDefault = primary };
             if (!primary) button.IsCancel = text is "取消" or "关闭";
+            if (!button.IsCancel) _submitButtons.Add(button);
             if (danger) button.SetResourceReference(BackgroundProperty, "Danger");
             button.Click += click;
             row.Children.Add(button);

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -24,6 +25,8 @@ internal sealed partial class ConsoleModeWindow
     private Func<Task>? confirmationAction;
     private (string Key, string Name)? renderedLaunchConfirmation;
     private ConsoleKeyboard? keyboard;
+    private ConsoleKeyboard? pendingPasswordEntry;
+    private bool PasswordVerificationPending => keyboard is not null && ReferenceEquals(keyboard, pendingPasswordEntry);
     private bool editingThought;
     private SessionRatingEditorViewModel? ratingEditor;
     private Guid? ratingSession;
@@ -130,22 +133,36 @@ internal sealed partial class ConsoleModeWindow
     {
         if (keyboard is null) return;
         if (action == ControllerAction.Back) CancelPasswordEntry();
-        else if (action == ControllerAction.SearchFinish) FinishPasswordEntry();
+        else if (PasswordVerificationPending) return;
+        else if (action == ControllerAction.SearchFinish) _ = FinishPasswordEntryAsync();
         else if (action == ControllerAction.Auxiliary) keyboard.Delete();
         else if (action == ControllerAction.Confirm)
         {
             var key = ConsoleKeyboard.Keys[keyboard.Index];
-            if (key == "完成") FinishPasswordEntry();
+            if (key == "完成") _ = FinishPasswordEntryAsync();
             else if (key == "取消") CancelPasswordEntry();
             else keyboard.Press();
         }
         else keyboard.Move(action == ControllerAction.Left ? -1 : action == ControllerAction.Right ? 1 : 0,
             action == ControllerAction.Up ? -1 : action == ControllerAction.Down ? 1 : 0);
     }
-    private void FinishPasswordEntry()
+    private async Task FinishPasswordEntryAsync()
     {
-        if (keyboard is null) return;
-        if (privateCollection.TryUnlock(keyboard.Text))
+        if (closed || overlayKind != ConsoleOverlay.Password || keyboard is not { } entry || PasswordVerificationPending) return;
+        var generation = privateCollection.UnlockGeneration;
+        pendingPasswordEntry = entry;
+        interactionStatus = "正在验证密码…";
+        Render();
+
+        var verified = false;
+        var error = "密码不正确，请重试。";
+        try { verified = await privateCollection.Store.VerifyAsync(entry.Text); }
+        catch (CryptographicException) { error = "密码未能验证，请重试。"; }
+
+        if (ReferenceEquals(pendingPasswordEntry, entry)) pendingPasswordEntry = null;
+        // A canceled, replaced, or closed prompt cannot reopen the collection.
+        if (closed || overlayKind != ConsoleOverlay.Password || !ReferenceEquals(keyboard, entry)) return;
+        if (verified && privateCollection.TryCompleteUnlock(generation))
         {
             keyboard = null; overlayKind = ConsoleOverlay.None; interactionStatus = "";
             OpenCollectionCore(4);
@@ -153,7 +170,8 @@ internal sealed partial class ConsoleModeWindow
         }
         // Do not keep the rejected value: retry from an empty masked field.
         keyboard = new("", PrivateCollectionPasswordStore.MaximumLength, alphanumericOnly: true);
-        interactionStatus = "密码不正确，请重试。";
+        interactionStatus = error;
+        Render();
     }
     private void CancelPasswordEntry()
     {
@@ -262,18 +280,20 @@ internal sealed partial class ConsoleModeWindow
         }
         Render(); return true;
     }
-    private void AddKeyboardGrid(StackPanel panel, Action<string> pressed)
+    private void AddKeyboardGrid(StackPanel panel, Action<string> pressed, bool password = false)
     {
         if (keyboard is null) return;
         var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = ConsoleKeyboard.Columns }; panel.Children.Add(grid);
+        bool Enabled(string key) => !actionBusy && (!password || !PasswordVerificationPending || key == "取消");
         for (int i = 0; i < ConsoleKeyboard.Keys.Length; i++)
         {
             int index = i;
-            grid.Children.Add(ConsoleOverlayVisuals.Key(ConsoleKeyboard.Keys[i], i == keyboard.Index, !actionBusy, () =>
+            var key = ConsoleKeyboard.Keys[i];
+            grid.Children.Add(ConsoleOverlayVisuals.Key(key, i == keyboard.Index, Enabled(key), () =>
             {
-                if (keyboard is null) return;
+                if (keyboard is null || !Enabled(key)) return;
                 while (keyboard.Index != index) keyboard.Move(keyboard.Index < index ? 1 : -1, 0);
-                pressed(ConsoleKeyboard.Keys[index]);
+                pressed(key);
                 Render();
             }));
         }
@@ -352,10 +372,10 @@ internal sealed partial class ConsoleModeWindow
             field.Background = ConsoleModeVisuals.Surface; field.Margin = new Thickness(0, 0, 0, 16); panel.Children.Add(field);
             AddKeyboardGrid(panel, key =>
             {
-                if (key == "完成") FinishPasswordEntry();
+                if (key == "完成") _ = FinishPasswordEntryAsync();
                 else if (key == "取消") CancelPasswordEntry();
                 else keyboard!.Press();
-            });
+            }, password: true);
         }
         else if (overlayKind == ConsoleOverlay.Notice)
         {

@@ -21,7 +21,7 @@ internal sealed partial class ConsoleModeWindow
     {
         if ((tab == 4) != (index == 4)) { query = ""; launchState.Back(); }
         tab = index; detail = false; launchConfirmationKey = null;
-        overlayKind = ConsoleOverlay.None; menuRows.Clear(); confirmationAction = null;
+        overlayKind = ConsoleOverlay.None; keyboard = null; menuRows.Clear(); confirmationAction = null;
         interactionStatus = ""; settingsStatus = "";
         if (index != 4) privateCollection.Lock();
         Reload();

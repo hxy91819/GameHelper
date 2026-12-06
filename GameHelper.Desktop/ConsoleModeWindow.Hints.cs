@@ -8,11 +8,11 @@ internal sealed partial class ConsoleModeWindow
     private readonly ControllerHintBar settingsButtonHint = new() { FontSize = 18 };
     private readonly ControllerHintBar detailSettingsHint = new() { FontSize = 15, Foreground = ConsoleModeVisuals.Secondary };
     private ControllerHintBar? overlayHelp;
-    private (ControllerKind Kind, ConsoleOverlay Overlay, bool Launch, bool Detail, bool Running, double Size)? helpState;
+    private (ControllerKind Kind, ConsoleOverlay Overlay, bool Launch, bool Detail, bool Running, bool PasswordPending, double Size)? helpState;
 
     private void UpdateHelp()
     {
-        var state = (input.Kind, overlayKind, launchState.ShowOverlay, detail, Selected?.IsRunning == true, help.FontSize);
+        var state = (input.Kind, overlayKind, launchState.ShowOverlay, detail, Selected?.IsRunning == true, PasswordVerificationPending, help.FontSize);
         if (helpState == state) return;
         helpState = state;
         var kind = input.Kind;
@@ -35,6 +35,7 @@ internal sealed partial class ConsoleModeWindow
     {
         ConsoleOverlay.Settings => [new("选择", Vertical), new("调整", Horizontal), new("切换 / 保存", Confirm), new("返回（放弃调整）", Back)],
         ConsoleOverlay.Keyboard => [new("选字符", Directions), new("输入", Confirm), new("退格", Auxiliary), new("完成", Search), new("取消", Back)],
+        ConsoleOverlay.Password when PasswordVerificationPending => [new("取消验证", Back)],
         ConsoleOverlay.Password => [new("选字符", Directions), new("输入", Confirm), new("退格", Auxiliary), new("解锁", Search), new("取消", Back)],
         ConsoleOverlay.Notice => [new("返回", Back)],
         ConsoleOverlay.Rating => [new("选星", Horizontal), new("提交", Confirm), new("填写想法", Auxiliary), new("跳过", Back)],

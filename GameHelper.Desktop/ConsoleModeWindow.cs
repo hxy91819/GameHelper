@@ -14,7 +14,7 @@ namespace GameHelper.Desktop;
 internal sealed partial class ConsoleModeWindow : Window, ILaunchWindowHandoff
 {
     private readonly LibraryViewModel model;
-    private readonly MainWindow library;
+    private readonly MainWindow? library;
     private readonly ILaunchWindowHandoff previous;
     private readonly ListBox shelf = new();
     private readonly TextBlock heading = new() { FontSize = 44, Text = "今晚，继续冒险。" };
@@ -38,7 +38,7 @@ internal sealed partial class ConsoleModeWindow : Window, ILaunchWindowHandoff
     private string query = "";
     private readonly ConsoleRuntimeRefresh runtimeRefresh;
     private LibraryGameItem? Selected => shelf.SelectedItem as LibraryGameItem;
-    internal ConsoleModeWindow(MainWindow library, LibraryViewModel model)
+    internal ConsoleModeWindow(MainWindow? library, LibraryViewModel model)
     {
         this.library = library; this.model = model; previous = model.LaunchWindowHandoff;
         privateCollection = new(model.PrivatePasswords);
@@ -79,14 +79,26 @@ internal sealed partial class ConsoleModeWindow : Window, ILaunchWindowHandoff
             Handle(action);
         };
         input = new(this, actions => { UpdateHelp(); foreach (var a in actions) Handle(a); }, message => status.Text = message);
-        Loaded += (_,_) => { PlaceOnLibraryMonitor(); library.Hide(); model.LaunchWindowHandoff = this; Reload(); };
+        Loaded += (_,_) => { PlaceOnLibraryMonitor(); library?.Hide(); model.LaunchWindowHandoff = this; Reload(); };
         runtimeRefresh = new(async () =>
         {
             if (launchState.Tracking && !model.IsBusy && model.HasActionError) launchState.Fail();
             if (!model.IsBusy) await model.RefreshAsync();
         }, RenderRuntimeAsync);
         refresh.Tick += Tick; refresh.Start();
-        Closed += (_,_) => { closed = true; runtimeRefresh.Stop(); model.ConsoleLaunchRequestId = null; refresh.Stop(); input.Dispose(); model.LaunchWindowHandoff = previous; library.Show(); library.WindowState = WindowState.Normal; library.Activate(); };
+        Closed += (_,_) =>
+        {
+            closed = true;
+            privateCollection.Lock();
+            runtimeRefresh.Stop();
+            model.ConsoleLaunchRequestId = null;
+            refresh.Stop();
+            input.Dispose();
+            model.LaunchWindowHandoff = previous;
+            // Do not open a library that never opened or was already closed during app shutdown.
+            if (library is null || new System.Windows.Interop.WindowInteropHelper(library).Handle == IntPtr.Zero) return;
+            library.Show(); library.WindowState = WindowState.Normal; library.Activate();
+        };
     }
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
     private struct Rect { public int Left, Top, Right, Bottom; }
@@ -96,6 +108,7 @@ internal sealed partial class ConsoleModeWindow : Window, ILaunchWindowHandoff
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Auto)] private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
     private void PlaceOnLibraryMonitor()
     {
+        if (library is null) return;
         var handle = new System.Windows.Interop.WindowInteropHelper(library).Handle;
         var monitor = MonitorFromWindow(handle, 2);
         var screen = new MonitorInfo { Size = System.Runtime.InteropServices.Marshal.SizeOf<MonitorInfo>() };
@@ -106,11 +119,25 @@ internal sealed partial class ConsoleModeWindow : Window, ILaunchWindowHandoff
     }
     private void Reload()
     {
+        var visible = model.ConsoleCollectionGames(tab == 4)
+            .Where(game => ConsoleInteractionPolicy.Matches(game.Name, query))
+            .Select(game => (game, new ConsoleModePolicy.Entry(game.DataKey, game.LastPlayedAt,
+                tab == 2 && JournalStatus.IsCompleted(model.ConsoleJournal(game.DataKey).Status),
+                game.Controller.Status, game.Controller.Manual)));
+        var ordered = ConsoleModePolicy.Select(visible, tab, TimeProvider.System).ToArray();
+        // Existing items are updated in place by the view model. Rebind only when their actual
+        // order, membership, or a replacement item changes, and always render runtime state.
+        if (shelf.ItemsSource is not LibraryGameItem[] current || !current.SequenceEqual(ordered, ReferenceEqualityComparer.Instance))
+            ReplaceShelf(ordered);
+        Render();
+    }
+
+    private void ReplaceShelf(LibraryGameItem[] ordered)
+    {
         var key = Selected?.DataKey;
-        var rows = model.ConsoleCollectionGames(tab == 4).ToArray();
-        var order = ConsoleModePolicy.Select(rows.Select(g => new ConsoleModePolicy.Entry(g.DataKey,g.LastPlayedAt,JournalStatus.IsCompleted(model.ConsoleJournal(g.DataKey).Status),g.Controller.Status,g.Controller.Manual)),tab,TimeProvider.System).Select(e => e.Key).Where(k => ConsoleInteractionPolicy.Matches(rows.First(g => g.DataKey == k).Name, query));
-        shelf.ItemsSource = order.Select(k => rows.First(g => g.DataKey == k)).ToArray();
-        shelf.SelectedItem = shelf.Items.Cast<LibraryGameItem>().FirstOrDefault(g => g.DataKey == key);
+        shelf.ItemsSource = ordered;
+        shelf.SelectedItem = key is null ? null
+            : Array.Find(ordered, game => string.Equals(game.DataKey, key, StringComparison.OrdinalIgnoreCase));
         if (key is not null && shelf.SelectedItem is null)
         {
             // A refreshed installation state may remove the open game. Return to the shelf rather
@@ -122,8 +149,6 @@ internal sealed partial class ConsoleModeWindow : Window, ILaunchWindowHandoff
             }
         }
         if (shelf.SelectedIndex < 0 && shelf.Items.Count > 0) shelf.SelectedIndex = 0;
-        UpdatePresentation();
-        Render();
     }
     private void Render()
     {
@@ -267,7 +292,12 @@ internal sealed partial class ConsoleModeWindow : Window, ILaunchWindowHandoff
             var effect = launchState.Observe(game?.IsRunning == true, game?.LaunchRequestId, game?.LaunchProcessId);
             Reload();
             if (effect == ConsoleLaunchState.Effect.Minimize) WindowState = WindowState.Minimized;
-            else if (effect == ConsoleLaunchState.Effect.Restore) { WindowForegroundActivation.Restore(this, detail ? detailLaunchButton : shelf); ratingDeadline = DateTimeOffset.UtcNow.AddSeconds(15); }
+            else if (effect == ConsoleLaunchState.Effect.Restore)
+            {
+                if (new System.Windows.Interop.WindowInteropHelper(this).Handle != IntPtr.Zero)
+                    WindowForegroundActivation.Restore(this, detail ? detailLaunchButton : shelf);
+                ratingDeadline = DateTimeOffset.UtcNow.AddSeconds(15);
+            }
         }
         else Reload();
         await CheckRatingInvitationAsync();
