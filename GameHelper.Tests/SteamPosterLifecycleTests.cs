@@ -164,9 +164,16 @@ public sealed class SteamPosterLifecycleTests
             WriteImage(Path.Combine(covers, "portrait.jpg"), 200, 300);
             WriteImage(Path.Combine(covers, "landscape.png"), 300, 200);
             WriteImage(Path.Combine(covers, "tall-hero.jpg"), 200, 300);
-            // configPath null keeps the artwork document out of the way; only the local covers path is under test.
+            WriteImage(Path.Combine(covers, "both.png"), 200, 300);
+            WriteImage(Path.Combine(covers, "both.banner.jpg"), 300, 200);
+            WriteImage(Path.Combine(covers, "banner-only.banner.jpg"), 300, 200);
+            WriteImage(Path.Combine(covers, "landscape.banner.jpg"), 200, 300);
+            WriteImage(Path.Combine(root, "620.jpg"), 200, 300);
+            WriteImage(Path.Combine(root, "620.header.jpg"), 300, 200);
+            // No persistent links or downloads; serve both local files and Steam cache fixtures.
+            using var http = new HttpClient(NotFoundHandler.Instance);
             var posters = new SteamPosterLibrary(null, false,
-                new SteamArtworkClient(new HttpClient(NotFoundHandler.Instance), root, _ => false), _ => null, coversDirectory: covers);
+                new SteamArtworkClient(http, root, LocalGameArtwork.IsValidPoster), _ => null, coversDirectory: covers);
             var portrait = await posters.LoadAsync("portrait", "unlocated.exe", "", CancellationToken.None, false);
             Assert.True(portrait.IsCover);
             Assert.Contains("本地封面", portrait.Description);
@@ -176,6 +183,58 @@ public sealed class SteamPosterLifecycleTests
             Assert.NotNull(wide);
             var tall = await posters.LoadBannerAsync("tall-hero", "unlocated.exe", "", CancellationToken.None);
             Assert.Null(tall);
+            var portraitWithBanner = await posters.LoadAsync("both", "unlocated.exe", "", CancellationToken.None, false);
+            Assert.True(portraitWithBanner.Image!.Height > portraitWithBanner.Image.Width);
+            foreach (var header in new[] { false, true })
+            {
+                var banner = await posters.LoadBannerAsync("both", "unlocated.exe", "", CancellationToken.None, header);
+                Assert.NotNull(banner);
+                Assert.True(banner.Width > banner.Height);
+            }
+            Assert.False((await posters.LoadAsync("banner-only", "unlocated.exe", "", CancellationToken.None, false)).IsCover);
+            Assert.NotNull(await posters.LoadBannerAsync("banner-only", "unlocated.exe", "", CancellationToken.None));
+
+            var backend = new Mock<IGameLibrary>();
+            backend.Setup(item => item.ExecuteAsync(It.IsAny<GameHelper.Core.Models.GameLibraryRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new GameHelper.Core.Models.GameLibraryResponse
+                {
+                    Success = true,
+                    Games = new[] { "portrait", "both", "banner-only", "steam-header-only" }.Select(key => new GameHelper.Core.Models.LibraryGame
+                    {
+                        Config = new()
+                        {
+                            DataKey = key, Executable = "unlocated.exe", DisplayName = key,
+                            Launch = key == "steam-header-only" ? new() { Target = "steam://rungameid/620" } : null
+                        },
+                        Installation = new(GameHelper.Core.Models.GameInstallationState.Installed, "test")
+                    }).ToList()
+                });
+            using var model = new LibraryViewModel(backend.Object, null, posters);
+            await model.RefreshAsync();
+            await model.WaitForArtworkAsync();
+            var missingGames = model.MissingPosters(false);
+            Assert.Equal(new[] { "banner-only", "portrait", "steam-header-only" }, missingGames.Select(game => game.DataKey).Order());
+            Assert.False(model.CanAutoMatchPoster(Assert.Single(missingGames, game => game.DataKey == "portrait")));
+            var headerOnly = Assert.Single(missingGames, game => game.DataKey == "steam-header-only");
+            Assert.True(headerOnly.ArtworkIsCover);
+            Assert.NotNull(headerOnly.DetailArtwork);
+            Assert.Null(headerOnly.BannerArtwork);
+
+            var pending = Assert.Single(missingGames, game => game.DataKey == "banner-only");
+            WriteImage(Path.Combine(covers, "banner-only.jpg"), 200, 300);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            async Task LoadPendingCoverAsync()
+            {
+                await release.Task;
+                await pending.LoadArtworkAsync(posters, CancellationToken.None);
+            }
+            pending.ArtworkLoading = LoadPendingCoverAsync();
+            var match = model.AutoMatchPosterAsync(pending, CancellationToken.None);
+            var waitedForCover = !match.IsCompleted;
+            release.SetResult();
+            Assert.False(await match);
+            Assert.True(waitedForCover);
+            Assert.True(pending.ArtworkIsCover);
         }
         finally { Directory.Delete(root, true); }
     });

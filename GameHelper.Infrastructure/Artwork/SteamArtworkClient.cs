@@ -85,27 +85,23 @@ public sealed class SteamArtworkClient(HttpClient http, string cacheDirectory,
     {
         query = query.Trim();
         if (query.Length is < 1 or > 120) return [];
+        var normalized = SteamArtworkNameMatcher.SearchTerm(query);
+        var terms = normalized.Length is > 0 and <= 120 && !string.Equals(normalized, query, StringComparison.OrdinalIgnoreCase)
+            ? new[] { normalized, query } : [query];
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(12));
         var found = new Dictionary<uint, SteamArtworkGame>();
-        foreach (var language in new[] { "schinese", "english" })
+        var searches = from locale in new[] { (Language: "schinese", Country: "CN"), (Language: "english", Country: "US") }
+                       from term in terms
+                       select SearchStoreAsync(term, locale.Language, locale.Country, timeout.Token, cancellationToken);
+        // Merge in locale order, irrespective of which request returns first, to retain localized labels.
+        foreach (var batch in await Task.WhenAll(searches))
         {
-            try
+            foreach (var item in batch)
             {
-                var url = $"https://store.steampowered.com/api/storesearch/?l={language}&cc=CN&term=" + Uri.EscapeDataString(query);
-                using var json = JsonDocument.Parse(await ReadAsync(url, 512 * 1024, timeout.Token));
-                if (json.RootElement.ValueKind != JsonValueKind.Object || !json.RootElement.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) continue;
-                foreach (var item in items.EnumerateArray().Take(20))
-                {
-                    if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() != "app"
-                        || !item.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.Number || !id.TryGetUInt32(out var number) || number == 0
-                        || !item.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String || name.GetString() is not { Length: > 0 and <= 300 } title) continue;
-                    found[number] = found.TryGetValue(number, out var old)
-                        ? old with { EnglishName = language == "english" ? title : old.EnglishName }
-                        : new(number, title, language == "english" ? title : null);
-                }
+                if (!found.TryAdd(item.AppId, item) && item.EnglishName is not null)
+                    found[item.AppId] = found[item.AppId] with { EnglishName = item.EnglishName };
             }
-            catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidDataException or OperationCanceledException) { cancellationToken.ThrowIfCancellationRequested(); }
         }
         if (found.Count > 0 && !timeout.IsCancellationRequested)
         {
@@ -126,7 +122,29 @@ public sealed class SteamArtworkClient(HttpClient http, string cacheDirectory,
             catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidDataException or OperationCanceledException) { cancellationToken.ThrowIfCancellationRequested(); }
         }
         cancellationToken.ThrowIfCancellationRequested();
-        return found.Values.OrderByDescending(item => SteamArtworkNameMatcher.Score(query, item)).Take(20).ToList();
+        return found.Values.Where(item => item.IsGame != false)
+            .OrderByDescending(item => SteamArtworkNameMatcher.Score(query, item)).Take(20).ToList();
+    }
+
+    private async Task<IReadOnlyList<SteamArtworkGame>> SearchStoreAsync(
+        string term, string language, string country, CancellationToken timeout, CancellationToken cancellationToken)
+    {
+        var found = new List<SteamArtworkGame>();
+        try
+        {
+            var url = $"https://store.steampowered.com/api/storesearch/?cc={country}&l={language}&term=" + Uri.EscapeDataString(term);
+            using var json = JsonDocument.Parse(await ReadAsync(url, 512 * 1024, timeout));
+            if (json.RootElement.ValueKind != JsonValueKind.Object || !json.RootElement.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) return found;
+            foreach (var item in items.EnumerateArray().Take(20))
+            {
+                if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() != "app"
+                    || !item.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.Number || !id.TryGetUInt32(out var number) || number == 0
+                    || !item.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String || name.GetString() is not { Length: > 0 and <= 300 } title) continue;
+                found.Add(new(number, title, language == "english" ? title : null));
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidDataException or OperationCanceledException) { cancellationToken.ThrowIfCancellationRequested(); }
+        return found;
     }
 
     private async Task<string?> DownloadAsync(uint appId, CancellationToken lifetime, bool refresh, bool wide = false, bool header = false)

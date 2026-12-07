@@ -40,7 +40,7 @@ internal sealed class MissingPostersWindow : Window
         var root = new DockPanel { Margin = new Thickness(24) };
         var heading = new StackPanel();
         heading.Children.Add(new TextBlock { Text = "让游戏库有封面", FontSize = 26, FontWeight = FontWeights.SemiBold });
-        heading.Children.Add(new TextBlock { Text = "中英文名称综合匹配，优先原版游戏；已有海报关联不会被自动覆盖。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) });
+        heading.Children.Add(new TextBlock { Text = "列出缺少竖图或横图的游戏。已有竖图或 Steam 关联不会被自动替换，可手动选择本体重试。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) });
         heading.Children.Add(_include); heading.Children.Add(_autoApply); DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
         var footer = new DockPanel { Margin = new Thickness(0, 18, 0, 0) };
         DockPanel.SetDock(_apply, Dock.Right); footer.Children.Add(_apply);
@@ -114,7 +114,9 @@ internal sealed class MissingPostersWindow : Window
             {
                 var best = SteamArtworkNameMatcher.BestMatch(game.Name, found);
                 _results.SelectedItem = best ?? found.FirstOrDefault(item => item.IsGame == true);
-                if (best is not null && _autoApply.IsChecked == true && !_model.HasPosterAssociation(game))
+                if (best is not null && _autoApply.IsChecked == true)
+                    await game.ArtworkLoading.WaitAsync(_token);
+                if (best is not null && _autoApply.IsChecked == true && _model.CanAutoMatchPoster(game))
                 {
                     _token.ThrowIfCancellationRequested();
                     await _model.AssociatePosterAsync(game, best.AppId, refresh: false);
@@ -157,7 +159,7 @@ internal sealed class MissingPostersWindow : Window
     private async Task MatchAsync()
     {
         if (_working || _closed) return;
-        var games = _model.MissingPosters(_include.IsChecked == true).Where(game => !_model.HasPosterAssociation(game)).ToList();
+        var games = _model.MissingPosters(_include.IsChecked == true).Where(_model.CanAutoMatchPoster).ToList();
         Busy(true); var matched = 0; var failed = 0;
         try
         {

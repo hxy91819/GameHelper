@@ -599,11 +599,14 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
     }
     public Task ImportDirectoryAsync(IReadOnlyList<LocalGameCandidate> games) => RunAsync(() => SendAsync(new GameLibraryRequest { Operation = GameLibraryOperation.ImportDirectory, LocalGames = games }));
     internal Task<IReadOnlyList<GameHelper.Infrastructure.Artwork.SteamArtworkGame>> SearchPostersAsync(string query, CancellationToken cancellationToken) => _posters.SearchAsync(query, cancellationToken);
-    internal IReadOnlyList<LibraryGameItem> MissingPosters(bool includeUnavailable) => _games.Where(game => game.SavedAdult == InAdultCollection && !game.ArtworkIsCover
+    internal IReadOnlyList<LibraryGameItem> MissingPosters(bool includeUnavailable) => _games.Where(game => game.SavedAdult == InAdultCollection
+        && (!game.ArtworkIsCover || game.BannerArtwork is null)
         && (includeUnavailable || game.InstallationState == GameInstallationState.Installed)).ToList();
-    internal bool HasPosterAssociation(LibraryGameItem game) => _posters.HasAssociation(game.DataKey);
+    internal bool CanAutoMatchPoster(LibraryGameItem game) => !game.ArtworkIsCover && !_posters.HasAssociation(game.DataKey);
     internal async Task<bool> AutoMatchPosterAsync(LibraryGameItem game, CancellationToken cancellationToken)
     {
+        await game.ArtworkLoading.WaitAsync(cancellationToken);
+        if (!CanAutoMatchPoster(game)) return false;
         if (!await _posters.MatchNameAsync(game.DataKey, game.Name, cancellationToken)) return false;
         // A short-lived dialog only cancels its wait. Shared downloads belong to this library window.
         game.ArtworkLoading = game.LoadArtworkAsync(_posters, _lifetime.Token);

@@ -87,7 +87,8 @@ internal sealed class SteamPosterLibrary
         if (id is null)
         {
             // Games without a Steam page (itch.io and friends) show a locally placed covers/<dataKey> file; a Steam id, once known, keeps outranking it.
-            var cover = await Task.Run(() => TryLocalCover(dataKey) is { } file ? LocalGameArtwork.LoadPoster(file) : null, cancellationToken);
+            var cover = await Task.Run(() => LocalCoverPaths(dataKey).Select(LocalGameArtwork.LoadPoster)
+                .FirstOrDefault(image => image is not null), cancellationToken);
             return cover is not null ? new GameArtwork(cover, true, "本地封面") : new GameArtwork(fallback, false, "尚未关联 Steam 海报");
         }
         try
@@ -110,8 +111,10 @@ internal sealed class SteamPosterLibrary
         var id = linked ?? await Task.Run(() => SteamArtworkIdentity.Resolve(executable, target), cancellationToken);
         if (id is null)
         {
-            // A landscape local cover can stand in for the wide hero/detail/backdrop slots; portrait files stay out of wide slots.
-            return await Task.Run(() => TryLocalCover(dataKey) is { } file && LocalGameArtwork.IsWideBannerImage(file) ? (ImageSource?)LocalGameArtwork.LoadBanner(file) : null, cancellationToken);
+            // A dedicated wide image wins; keep existing single-file landscape covers working too.
+            return await Task.Run(() => LocalCoverPaths(dataKey, ".banner").Concat(LocalCoverPaths(dataKey))
+                .Where(LocalGameArtwork.IsWideBannerImage)
+                .Select(LocalGameArtwork.LoadBanner).FirstOrDefault(image => image is not null), cancellationToken);
         }
         var path = await Task.Run(() => (header ? _client.GetCachedHeader(id.Value) : _client.GetCachedCapsule(id.Value)), cancellationToken);
         if ((path is null || refresh) && _allowNetwork) path = header ? await _client.GetHeaderAsync(id.Value, cancellationToken, refresh) : await _client.GetCapsuleAsync(id.Value, cancellationToken, refresh);
@@ -132,11 +135,11 @@ internal sealed class SteamPosterLibrary
             .FirstOrDefault(path => LocalGameArtwork.LoadPoster(path) is not null);
     }
 
-    /// <summary>Locates covers/&lt;dataKey&gt;.{jpg,jpeg,png}; dataKey is a plain slug (letters, digits, '-' and '_') to keep the folder scoped.</summary>
-    private string? TryLocalCover(string dataKey)
+    /// <summary>Data keys are plain slugs (letters, digits, '-' and '_') to keep lookups inside covers.</summary>
+    private IEnumerable<string> LocalCoverPaths(string dataKey, string suffix = "")
     {
-        if (_coversDirectory is null || !dataKey.All(item => char.IsLetterOrDigit(item) || item is '-' or '_')) return null;
-        return new[] { "jpg", "jpeg", "png" }.Select(ext => Path.Combine(_coversDirectory, dataKey + "." + ext))
-            .FirstOrDefault(File.Exists);
+        if (_coversDirectory is null || dataKey.Length == 0 || !dataKey.All(item => char.IsLetterOrDigit(item) || item is '-' or '_')) return [];
+        return new[] { "jpg", "jpeg", "png" }.Select(ext => Path.Combine(_coversDirectory, dataKey + suffix + "." + ext))
+            .Where(File.Exists);
     }
 }

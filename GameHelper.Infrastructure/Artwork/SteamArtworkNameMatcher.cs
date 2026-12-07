@@ -34,7 +34,7 @@ public static class SteamArtworkNameMatcher
     {
         query = Clean(query); title = Clean(title);
         if (isGame is null && Regex.IsMatch(title, @"\b(dlc|artbook|soundtrack|demo|playtest|dedicated server)\b|原声|设定集|艺术集", RegexOptions.IgnoreCase)) return 0;
-        var left = Normalize(query); var right = Normalize(title);
+        var left = TitleKey(query); var right = TitleKey(title);
         if (left.Length == 0 || right.Length == 0) return 0;
         if (left == right) return 1;
         // A trailing known release alias on one side only ("NTRaholic" vs "NTRaholic Remix") stays a confident match;
@@ -74,9 +74,11 @@ public static class SteamArtworkNameMatcher
     /// A bare trailing number without dots ("Portal 2") is a sequel name, not a build tag, and stays.</summary>
     private static string StripReleaseTails(string name)
     {
+        const string releaseTag = @"(?:pc|x64|win64|(?:build|v)\s*\d+(?:\.\d+)*|\d+(?:\.\d+)+)";
         while (true)
         {
-            var next = Regex.Replace(name, @"[\s._-]+(build|v)\s*\d+(\.\d+)*$", "", RegexOptions.IgnoreCase);
+            var next = Regex.Replace(name, $@"(?:\[{releaseTag}\]|\({releaseTag}\))$", "", RegexOptions.IgnoreCase).TrimEnd();
+            next = Regex.Replace(next, @"[\s._-]+(build|v)\s*\d+(\.\d+)*$", "", RegexOptions.IgnoreCase);
             next = Regex.Replace(next, @"[\s._-]*\d+(\.\d+){1,4}$", "");
             next = Regex.Replace(next, @"[\s._-]+(pc|x64|win64)$", "", RegexOptions.IgnoreCase);
             next = next.TrimEnd(' ', '.', '_', '-');
@@ -84,13 +86,19 @@ public static class SteamArtworkNameMatcher
             name = next;
         }
     }
-    private static string Clean(string name)
+    internal static string SearchTerm(string name) =>
+        Regex.Replace(Regex.Replace(StripFileDecorations(name), @"[._:\p{Pd}]+", " "), @"\s+", " ").Trim();
+
+    private static string StripFileDecorations(string name)
     {
-        name = Regex.Replace(name.Trim(), @"\s*-\s*(快捷方式|Shortcut)$", "", RegexOptions.IgnoreCase);
-        name = Regex.Replace(name, @"\.(exe|lnk|url)$", "", RegexOptions.IgnoreCase);
-        name = StripReleaseTails(name);
         name = name.Replace("™", "", StringComparison.Ordinal).Replace("®", "", StringComparison.Ordinal).Normalize(NormalizationForm.FormKC);
-        return Regex.Replace(name, @"\b[IVX]{1,5}\b", match => Roman.GetValueOrDefault(match.Value, match.Value), RegexOptions.IgnoreCase);
+        name = Regex.Replace(name.Trim(), @"\s*\p{Pd}\s*(快捷方式|Shortcut)$", "", RegexOptions.IgnoreCase).TrimEnd();
+        name = Regex.Replace(name, @"\.(exe|lnk|url)$", "", RegexOptions.IgnoreCase);
+        return StripReleaseTails(name.TrimEnd());
     }
-    private static string Normalize(string name) => new(Clean(name).Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
+
+    private static string Clean(string name) => Regex.Replace(StripFileDecorations(name), @"\b[IVX]{1,5}\b",
+        match => Roman.GetValueOrDefault(match.Value, match.Value), RegexOptions.IgnoreCase);
+    private static string Normalize(string name) => TitleKey(Clean(name));
+    private static string TitleKey(string name) => new(name.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
 }

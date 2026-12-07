@@ -224,11 +224,50 @@ public sealed class SteamArtworkTests
                 : """{"items":[{"id":1280930,"name":"星界战士","type":"app"},{"id":2633220,"name":"星界战士画集","type":"app"}]}""") });
         using var http = new HttpClient(handler);
         var results = await new SteamArtworkClient(http, root.Path, _ => false).SearchAsync("Astral Ascent", CancellationToken.None);
-        Assert.Equal(2, results.Count); Assert.Equal(1280930u, results[0].AppId);
+        Assert.Single(results); Assert.Equal(1280930u, results[0].AppId);
         Assert.Equal("星界战士", results[0].Name); Assert.Equal("Astral Ascent", results[0].EnglishName);
-        Assert.True(results[0].IsGame); Assert.False(results[1].IsGame);
+        Assert.True(results[0].IsGame);
         Assert.Equal(1280930u, SteamArtworkNameMatcher.BestMatch("Astral Ascent", results)?.AppId);
         Assert.Empty(Directory.GetFiles(root.Path));
+    }
+
+    [Theory]
+    [InlineData("The First Berserker - Khazan", "The First Berserker Khazan")]
+    [InlineData("Ｔｈｅ．Ｆｉｒｓｔ＿Ｂｅｒｓｅｒｋｅｒ．Ｋｈａｚａｎ [v1.0.9] .exe - 快捷方式", "The First Berserker Khazan")]
+    public async Task Search_NormalizesOutboundTitleAndFindsUsBaseGameInsteadOfCnAddOn(string title, string term)
+    {
+        using var root = new TemporaryDirectory();
+        using var handler = new Handler(request =>
+        {
+            var uri = request.RequestUri!;
+            var json = uri.Host == "api.steampowered.com"
+                ? """{"response":{"store_items":[{"appid":2680010,"name":"The First Berserker: Khazan","type":0},{"appid":3265160,"name":"The First Berserker: Khazan Sound Track & Art Book","type":4}]}}"""
+                : !uri.Query.Contains("term=" + Uri.EscapeDataString(term), StringComparison.Ordinal)
+                    ? """{"items":[]}"""
+                    : uri.Query.Contains("cc=US&", StringComparison.Ordinal)
+                        ? """{"items":[{"id":2680010,"name":"The First Berserker: Khazan","type":"app"}]}"""
+                        : """{"items":[{"id":3265160,"name":"The First Berserker: Khazan Sound Track & Art Book","type":"app"}]}""";
+            return new(HttpStatusCode.OK) { Content = new StringContent(json) };
+        });
+        using var http = new HttpClient(handler);
+        var results = await new SteamArtworkClient(http, root.Path, _ => false).SearchAsync(title, CancellationToken.None);
+        Assert.Equal(2680010u, Assert.Single(results).AppId);
+        Assert.Equal(2680010u, SteamArtworkNameMatcher.BestMatch(title, results)?.AppId);
+    }
+
+    [Fact]
+    public async Task Search_PreservesOriginalPunctuationAsAnAlternateQuery()
+    {
+        using var root = new TemporaryDirectory();
+        using var handler = new Handler(request => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(request.RequestUri!.Query.Contains("term=X-COM%202", StringComparison.Ordinal)
+                ? """{"items":[{"id":1,"name":"X-COM 2","type":"app"}]}"""
+                : """{"items":[]}""")
+        });
+        using var http = new HttpClient(handler);
+        var result = Assert.Single(await new SteamArtworkClient(http, root.Path, _ => false).SearchAsync("X-COM 2", CancellationToken.None));
+        Assert.Equal(1u, result.AppId);
     }
 
     private static HttpResponseMessage Metadata() => new(HttpStatusCode.OK)
