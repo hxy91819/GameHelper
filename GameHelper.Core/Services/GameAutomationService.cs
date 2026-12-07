@@ -51,6 +51,7 @@ public sealed class GameAutomationService : IGameAutomationService, IGameLaunchC
     private AutomationConfigIndex _configIndex = AutomationConfigIndex.Empty;
     private GameProcessMatcher _processMatcher;
     private bool _started;
+    private bool _monitorPresetsReady;
 
     public GameAutomationService(
         IProcessMonitor monitor,
@@ -101,7 +102,9 @@ public sealed class GameAutomationService : IGameAutomationService, IGameLaunchC
             _playTime, _timeProvider, _inFlightRecovery.PersistInFlightSnapshot, _logger);
     }
 
-    public void Start()
+    public void Start() => Start(waitForProcessMonitor: false);
+
+    public void Start(bool waitForProcessMonitor)
     {
         var eventTime = _timeProvider.GetLocalNow().DateTime;
         GameConfig[] recoveredGames;
@@ -127,6 +130,7 @@ public sealed class GameAutomationService : IGameAutomationService, IGameLaunchC
             _monitor.ProcessStarted += _processStartedHandler;
             _monitor.ProcessStopped += _processStoppedHandler;
             _sessionSuspend.Subscribe();
+            _monitorPresetsReady = !waitForProcessMonitor;
             _started = true;
             _afterExitActions.Start(generation);
             try { _breakReminder?.Start(configuration); }
@@ -156,11 +160,21 @@ public sealed class GameAutomationService : IGameAutomationService, IGameLaunchC
 
         // Evaluate the preset rule right after startup so the monitor lands in the
         // expected mode instead of waiting for the first game event.
-        if (_monitorMode.HasController)
+        if (!waitForProcessMonitor && _monitorMode.HasController)
         {
             _monitorMode.Update(forced: true);
         }
         foreach (var game in recoveredGames) ApplyCompanion(game, generation);
+    }
+
+    public void OnProcessMonitorStarted()
+    {
+        lock (_stateLock)
+        {
+            if (!_started || _monitorPresetsReady) return;
+            _monitorPresetsReady = true;
+        }
+        _monitorMode.Update(forced: true);
     }
 
     public void ReloadConfig()
@@ -192,6 +206,7 @@ public sealed class GameAutomationService : IGameAutomationService, IGameLaunchC
             {
                 using var storageEvent = (_playTime as IIdentifiedPlayTimeService)?.BeginEvent(eventTime);
                 _started = false;
+                _monitorPresetsReady = false;
                 ++_generation;
                 actionDrain = _afterExitActions.Stop();
                 if (_maintenanceTimer is not null)
@@ -575,8 +590,13 @@ public sealed class GameAutomationService : IGameAutomationService, IGameLaunchC
     // Caller holds _stateLock; the coordinator enters it only after UpdateLock.
     private MonitorModeCoordinator.Snapshot CaptureMonitorModeSnapshot()
     {
+        if (!_started || !_monitorPresetsReady) return new(false, MonitorModeCoordinator.GameActivity.Idle);
         var active = _sessionTracker.GetActiveDataKeysSnapshot();
-        return new(active.Count > 0, _started);
+        var activity = active.Count == 0 ? MonitorModeCoordinator.GameActivity.Idle
+            : active.Any(key => !_configIndex.All.TryGetValue(key, out var game) || game.MonitorModeEnabled != false)
+                ? MonitorModeCoordinator.GameActivity.SwitchPresets
+                : MonitorModeCoordinator.GameActivity.KeepCurrent;
+        return new(true, activity);
     }
 
     // Deferred callback for launch ownership; invoked only after construction, under _stateLock.

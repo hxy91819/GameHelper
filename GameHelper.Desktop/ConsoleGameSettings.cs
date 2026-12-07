@@ -10,13 +10,14 @@ internal sealed class ConsoleGameSettings(IGameLibrary library, LibraryGame base
     internal string Name => baseline.Config.DisplayName ?? DataKey;
     internal bool SavedAdult => baseline.Config.Adult;
     internal bool Hdr { get; set; } = baseline.Config.HdrEnabled;
+    internal bool SwitchMonitorMode { get; set; } = baseline.Config.MonitorModeEnabled != false;
     internal bool Adult { get; set; } = baseline.Config.Adult;
     internal bool UseDs4Windows { get; set; } = baseline.Config.Launch?.Ds4WindowsPath is not null;
     internal bool UseSpeed { get; set; } = baseline.Config.SpeedMultiplier is not null;
     // Reading a historical out-of-range value does not silently rewrite it.
     internal double Speed { get; private set; } = baseline.Config.SpeedMultiplier ?? 1.5;
     internal string Ds4WindowsPath => baseline.Config.Launch?.Ds4WindowsPath ?? LibraryGameItem.DefaultDs4WindowsPath;
-    internal const string SavedMessage = "已保存。DS4Windows 与倍速在下次启动游戏时应用；HDR 自动配置在后续自动调度时应用。";
+    internal const string SavedMessage = "已保存。显示器预设随配置刷新生效，DS4Windows 与倍速下次启动生效，HDR 由后续自动调度应用。";
 
     internal void AdjustSpeed(int direction)
     {
@@ -28,6 +29,8 @@ internal sealed class ConsoleGameSettings(IGameLibrary library, LibraryGame base
     {
         var config = baseline.Config.Copy();
         config.HdrEnabled = Hdr;
+        if (SwitchMonitorMode != (baseline.Config.MonitorModeEnabled != false))
+            config.MonitorModeEnabled = SwitchMonitorMode;
         config.Adult = Adult;
         config.SpeedMultiplier = UseSpeed ? Speed : null;
         if (UseDs4Windows != (baseline.Config.Launch?.Ds4WindowsPath is not null))

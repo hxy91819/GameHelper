@@ -1,12 +1,54 @@
 using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Threading;
+using GameHelper.Desktop;
 
 namespace GameHelper.Tests;
 
 public sealed class DesktopFormControlTests
 {
+    [WindowsOnlyFact]
+    public Task SpeedSliderArrowCommandsStepAFullTenthAcrossBothScaleBreaks() => OnDispatcher(() =>
+    {
+        var item = new LibraryGameItem(new() { Config = new() { DataKey = "game", SpeedMultiplier = 0.9 } });
+        var slider = new GameSpeedSlider
+        {
+            Maximum = 100, Ticks = LibraryGameItem.SpeedSliderTicks, IsSnapToTickEnabled = true, SmallChange = 0.1
+        };
+        slider.SetBinding(RangeBase.ValueProperty, new Binding(nameof(LibraryGameItem.SpeedSliderPosition)) { Source = item });
+        foreach (var expected in new[] { 1.0, 1.1 })
+        {
+            Slider.IncreaseSmall.Execute(null, slider);
+            Assert.Equal(expected, item.ToConfig().SpeedMultiplier);
+        }
+        item.SpeedValue = 2.1;
+        foreach (var expected in new[] { 2.0, 1.9 })
+        {
+            Slider.DecreaseSmall.Execute(null, slider);
+            Assert.Equal(expected, item.ToConfig().SpeedMultiplier);
+        }
+        item.Speed = 1.49.ToString();
+        Slider.DecreaseSmall.Execute(null, slider);
+        Assert.Equal(1.4, item.ToConfig().SpeedMultiplier);
+        item.Speed = 1.51.ToString();
+        Slider.IncreaseSmall.Execute(null, slider);
+        Assert.Equal(1.6, item.ToConfig().SpeedMultiplier);
+
+        var peer = UIElementAutomationPeer.CreatePeerForElement(slider)!;
+        var range = Assert.IsAssignableFrom<IRangeValueProvider>(peer.GetPattern(PatternInterface.RangeValue));
+        Assert.Equal(1.6, range.Value);
+        Assert.Equal(0.1, range.Minimum);
+        Assert.Equal(10, range.Maximum);
+        range.SetValue(1.7);
+        Assert.Equal(1.7, item.ToConfig().SpeedMultiplier);
+        Assert.Equal(1.7, range.Value);
+        return Task.CompletedTask;
+    });
+
     [WindowsOnlyFact]
     public Task SharedDateAndChoiceTemplatesKeepPopupSelectionAndCalendarViews() => OnDispatcher(async () =>
     {

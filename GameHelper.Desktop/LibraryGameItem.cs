@@ -33,6 +33,7 @@ public sealed class LibraryGameItem : ObservableState
     private string _speed;
     private string _speedHotkeys;
     private bool _hdr;
+    private bool? _monitorModeEnabled;
     private bool _adult;
     private bool _savedAdult;
     private bool _enabled;
@@ -68,11 +69,12 @@ public sealed class LibraryGameItem : ObservableState
         _arguments = row.Config.Launch?.Arguments ?? string.Empty;
         _directory = row.Config.Launch?.WorkingDirectory ?? string.Empty;
         _hdr = row.Config.HdrEnabled;
+        _monitorModeEnabled = row.Config.MonitorModeEnabled;
         _adult = row.Config.Adult;
         _savedAdult = row.Config.Adult;
         _enabled = row.Config.IsEnabled;
         _useSpeed = row.Config.SpeedMultiplier is not null;
-        _speed = (row.Config.SpeedMultiplier ?? 1.5).ToString("0.##", CultureInfo.CurrentCulture);
+        _speed = (row.Config.SpeedMultiplier ?? 1.5).ToString(CultureInfo.CurrentCulture);
         _speedHotkeys = SpeedHotkey.FormatLines(row.Config.SpeedHotkeys);
         Processes = row.Processes ?? []; LaunchRequestId = row.LaunchRequestId; LaunchProcessId = row.LaunchProcessId;
         _state = row.State;
@@ -107,7 +109,7 @@ public sealed class LibraryGameItem : ObservableState
     public string Target { get => _target; set { if (Set(ref _target, value)) { Edited(); Changed(nameof(LaunchHint)); } } }
     public string Arguments { get => _arguments; set { if (Set(ref _arguments, value)) Edited(); } }
     public string Directory { get => _directory; set { if (Set(ref _directory, value)) Edited(); } }
-    public string Speed { get => _speed; set { if (Set(ref _speed, value)) Edited(); } }
+    public string Speed { get => _speed; set { if (Set(ref _speed, value)) { Edited(); Changed(nameof(SpeedSliderPosition)); } } }
     public string SpeedHotkeys { get => _speedHotkeys; set { if (Set(ref _speedHotkeys, value)) Edited(); } }
     /// <summary>倍速滑块允许的最小倍率。</summary>
     public const double MinSpeedValue = 0.1;
@@ -120,15 +122,34 @@ public sealed class LibraryGameItem : ObservableState
         set
         {
             value = Math.Clamp(value, MinSpeedValue, MaxSpeedValue);
-            value = Math.Round(value * 10, MidpointRounding.AwayFromZero) / 10;
+            value = GameSpeedScale.RoundToTick(value);
             var text = value.ToString("0.##", CultureInfo.CurrentCulture);
             if (_speed == text) return;
             _speed = text;
             Edited();
             Changed(nameof(Speed));
+            Changed(nameof(SpeedSliderPosition));
         }
     }
+    public double SpeedSliderPosition
+    {
+        // Show the closest tick without changing a hand-tuned saved value until edited.
+        get => GameSpeedScale.ToPosition(GameSpeedScale.RoundToTick(SpeedValue));
+        set => SpeedValue = GameSpeedScale.ToSpeed(value);
+    }
+    public static DoubleCollection SpeedSliderTicks { get; } = CreateSpeedSliderTicks();
+    private static DoubleCollection CreateSpeedSliderTicks()
+    {
+        var ticks = new DoubleCollection(Enumerable.Range(1, 100).Select(step => GameSpeedScale.ToPosition(step / 10d)));
+        ticks.Freeze();
+        return ticks;
+    }
     public bool Hdr { get => _hdr; set { if (Set(ref _hdr, value)) Edited(); } }
+    public bool SwitchMonitorMode
+    {
+        get => _monitorModeEnabled != false;
+        set { if (value != SwitchMonitorMode) { _monitorModeEnabled = value; Changed(); Edited(); } }
+    }
     public bool Enabled { get => _enabled; set { if (Set(ref _enabled, value)) Edited(); } }
     public bool UseSpeed { get => _useSpeed; set { if (Set(ref _useSpeed, value)) Edited(); } }
     public bool UseDs4Windows { get => _useDs4Windows; set { if (Set(ref _useDs4Windows, value)) Edited(); } }
@@ -242,7 +263,7 @@ public sealed class LibraryGameItem : ObservableState
         { if (version == _artworkVersion) PosterStatus = "海报暂不可用，可重新匹配后重试"; }
     }
 
-    internal LibraryDraft ExportDraft() => new(_baseline, Name, Executable, Target, Arguments, Directory, Speed, Hdr, Enabled, UseSpeed, UseDs4Windows, Ds4WindowsPath, SpeedHotkeys, ActionEditor.Snapshot() ?? [], Adult);
+    internal LibraryDraft ExportDraft() => new(_baseline, Name, Executable, Target, Arguments, Directory, Speed, Hdr, Enabled, UseSpeed, UseDs4Windows, Ds4WindowsPath, SpeedHotkeys, ActionEditor.Snapshot() ?? [], Adult, _monitorModeEnabled);
     internal static LibraryGameItem RestoreDraft(LibraryDraft draft)
     {
         var item = new LibraryGameItem(draft.Baseline)
@@ -251,6 +272,7 @@ public sealed class LibraryGameItem : ObservableState
             _arguments = draft.Arguments, _directory = draft.Directory, _speed = draft.Speed, _speedHotkeys = draft.SpeedHotkeys,
             _hdr = draft.Hdr, _enabled = draft.Enabled, _useSpeed = draft.UseSpeed, _dirty = true,
             _adult = draft.Adult ?? draft.Baseline.Config.Adult,
+            _monitorModeEnabled = draft.MonitorModeEnabled ?? draft.Baseline.Config.MonitorModeEnabled,
             _useDs4Windows = draft.UseDs4Windows, _ds4WindowsPath = draft.Ds4WindowsPath ?? DefaultDs4WindowsPath
         };
         item.ActionEditor = new GameActionEditor(draft.Actions ?? draft.Baseline.Config.Actions, item.ActionsEdited);
@@ -273,6 +295,7 @@ public sealed class LibraryGameItem : ObservableState
             DataKey = DataKey, DisplayName = Name.Trim(), Executable = Executable.Trim(),
             Actions = ActionEditor.Save(),
             IsEnabled = Enabled, HdrEnabled = Hdr, Adult = Adult, SpeedMultiplier = speed, SpeedHotkeys = hotkeys,
+            MonitorModeEnabled = _monitorModeEnabled,
             Launch = string.IsNullOrWhiteSpace(Target) ? null : new GameLaunchOptions
             {
                 Target = Target.Trim(), Arguments = NullIfEmpty(Arguments), WorkingDirectory = NullIfEmpty(Directory),

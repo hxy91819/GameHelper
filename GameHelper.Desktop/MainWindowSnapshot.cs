@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace GameHelper.Desktop;
@@ -46,7 +47,12 @@ internal sealed class MainWindowSnapshot(MainWindow window, LibraryViewModel mod
         Capture(Path.Combine(directory, "installed-default.png"));
         CaptureGeometry(Path.Combine(directory, "geometry-library.json"));
         await VerifyPageWheelAsync(window.GameList, Path.Combine(directory, "posters-scroll.png"));
-        window.SettingsPanel.Visibility = Visibility.Visible; window.GameDetailsScroll.ScrollToVerticalOffset(350); await Task.Delay(100);
+        window.SettingsPanel.Visibility = Visibility.Visible;
+        window.UpdateLayout();
+        window.GameDetailsScroll.ScrollToVerticalOffset(window.MonitorModeCheckBox.TransformToAncestor((Visual)window.GameDetailsScroll.Content).Transform(new Point()).Y - 10);
+        await Task.Delay(100);
+        Capture(Path.Combine(directory, "automation-settings.png"));
+        window.GameDetailsScroll.ScrollToVerticalOffset(350); await Task.Delay(100);
         Capture(Path.Combine(directory, "launch-options.png"));
         window.GameDetailsScroll.ScrollToHome(); window.SettingsPanel.Visibility = Visibility.Collapsed;
         setInstallationGroup("all");

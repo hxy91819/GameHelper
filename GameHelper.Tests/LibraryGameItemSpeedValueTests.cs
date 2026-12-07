@@ -85,6 +85,49 @@ public sealed class LibraryGameItemSpeedValueTests
         Assert.Equal(2.7, item.ToConfig().SpeedMultiplier);
     }
 
+    [Fact]
+    public void SliderGivesCommonSpeedsMostOfTheTrackAndEveryTenthDistinctPosition()
+    {
+        var ticks = LibraryGameItem.SpeedSliderTicks;
+        Assert.Equal(100, ticks.Count);
+        Assert.Equal(0, ticks[0]);
+        Assert.Equal(100, ticks[^1]);
+        Assert.True(ticks[19] - ticks[9] >= 60);
+        Assert.Equal(ticks.Count, ticks.Distinct().Count());
+        var item = NewItem(1);
+        for (var index = 0; index < ticks.Count; index++)
+        {
+            item.SpeedSliderPosition = ticks[index];
+            Assert.Equal((index + 1) / 10d, item.ToConfig().SpeedMultiplier);
+        }
+    }
+
+    [Theory]
+    [InlineData(0.001)]
+    [InlineData(1.275)]
+    [InlineData(20)]
+    public void ReadingSliderDoesNotRewriteHistoricalSpeed(double speed)
+    {
+        var item = NewItem(speed);
+        Assert.InRange(item.SpeedSliderPosition, 0, 100);
+        Assert.False(item.IsDirty);
+        Assert.Equal(speed, item.ToConfig().SpeedMultiplier);
+    }
+
+    [Fact]
+    public void MonitorModeDraftPersistsOptOutWithoutChangingHdr()
+    {
+        var item = NewItem();
+        Assert.True(item.SwitchMonitorMode);
+        Assert.Null(item.ToConfig().MonitorModeEnabled);
+        item.SwitchMonitorMode = false;
+        var restored = LibraryGameItem.RestoreDraft(item.ExportDraft());
+        Assert.True(restored.IsDirty);
+        Assert.False(restored.SwitchMonitorMode);
+        Assert.False(restored.ToConfig().MonitorModeEnabled);
+        Assert.False(restored.ToConfig().HdrEnabled);
+    }
+
     private static LibraryGameItem NewItem(double? speed = null) => new(new LibraryGame
     {
         Config = new() { DataKey = "game", Executable = "game.exe", SpeedMultiplier = speed },

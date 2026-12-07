@@ -400,10 +400,12 @@ public sealed class CoreApplicationServicesTests
         public bool StartCalled { get; private set; }
         public bool StopCalled { get; private set; }
 
-        public void Start()
+        public void Start(bool waitForProcessMonitor)
         {
             StartCalled = true;
         }
+
+        public void OnProcessMonitorStarted() { }
 
         public void ReloadConfig()
         {

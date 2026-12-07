@@ -10,6 +10,130 @@ namespace GameHelper.Tests.Services;
 public sealed class MonitorModeAutomationTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void InitialProcessScanCompletesBeforeAnyPresetEvaluation(bool optOut)
+    {
+        var config = new AppConfig
+        {
+            MonitorMode = new() { Displays = Profiles(), Enabled = true, DaylightStart = "00:00", DaylightEnd = "23:59" },
+            Games = [new() { DataKey = "game", Executable = "game.exe", MonitorModeEnabled = !optOut }]
+        };
+        var source = new Mock<IGameConfiguration>();
+        source.Setup(c => c.Read()).Returns(config);
+        var monitor = new Mock<IProcessMonitor>();
+        var ddc = new Controller();
+        monitor.Setup(m => m.Start()).Callback(() =>
+        {
+            Assert.Equal(0, ddc.Touches);
+            monitor.Raise(m => m.ProcessStarted += null, new ProcessEventInfo("game.exe", null, 123, Preexisting: true));
+            Assert.Equal(0, ddc.Touches);
+        });
+        var automation = new GameAutomationService(monitor.Object, source.Object, new Hdr(),
+            Mock.Of<IPlayTimeService>(), NullLogger<GameAutomationService>.Instance,
+            monitorModeController: ddc, timeProvider: new Clock());
+        var control = new MonitorControlService(monitor.Object, automation);
+        try
+        {
+            control.Start();
+            Assert.Equal("运行中·外部", automation.GetGameStates()["game"]);
+            if (optOut) Assert.Equal(0, ddc.Touches);
+            else Assert.Equal(0u, ddc.State[0xF0]);
+        }
+        finally { control.Stop(); }
+    }
+
+    [Fact]
+    public void OptedOutGameKeepsCurrentPresetAndOtherGameCanStillRequestSwitch()
+    {
+        var optOut = new GameConfig { DataKey = "optout", Executable = "optout.exe", MonitorModeEnabled = false };
+        var config = new AppConfig
+        {
+            MonitorMode = new() { Displays = Profiles(), Enabled = true, DaylightStart = "00:00", DaylightEnd = "23:59" },
+            Games = [optOut, new() { DataKey = "default", Executable = "default.exe" }]
+        };
+        var source = new Mock<IGameConfiguration>();
+        source.Setup(c => c.Read()).Returns(config);
+        var monitor = new Mock<IProcessMonitor>();
+        var clock = new Clock();
+        var ddc = new Controller();
+        var automation = new GameAutomationService(monitor.Object, source.Object, new Hdr(),
+            Mock.Of<IPlayTimeService>(), NullLogger<GameAutomationService>.Instance,
+            monitorModeController: ddc, timeProvider: clock);
+        try
+        {
+            automation.Start();
+            var optedOut = new ProcessEventInfo("optout.exe", null, 123);
+            var optedIn = new ProcessEventInfo("default.exe", null, 124);
+
+            Assert.Equal(0x0Cu, ddc.State[0xF0]);
+            var touches = ddc.Touches;
+            monitor.Raise(m => m.ProcessStarted += null, optedOut);
+            clock.Tick();
+            Assert.Equal(touches, ddc.Touches);
+            Assert.Equal("运行中·外部", automation.GetGameStates()[optOut.DataKey]);
+
+            monitor.Raise(m => m.ProcessStarted += null, optedIn);
+            Assert.Equal(0u, ddc.State[0xF0]);
+            touches = ddc.Touches;
+            monitor.Raise(m => m.ProcessStopped += null, optedIn);
+            clock.Tick();
+            Assert.Equal(touches, ddc.Touches);
+            Assert.Equal(0u, ddc.State[0xF0]);
+
+            optOut.MonitorModeEnabled = true;
+            automation.ReloadConfig();
+            Assert.True(ddc.Touches > touches);
+            monitor.Raise(m => m.ProcessStopped += null, optedOut);
+            Assert.Equal(0x0Cu, ddc.State[0xF0]);
+        }
+        finally { automation.Stop(); }
+    }
+
+    [Fact]
+    public async Task EnteringOptOutDuringDdcReadCancelsThePendingPresetWrite()
+    {
+        var config = new AppConfig
+        {
+            MonitorMode = new() { Displays = Profiles(), Enabled = true, DaylightStart = "00:00", DaylightEnd = "23:59" },
+            Games = [new() { DataKey = "optout", Executable = "optout.exe", MonitorModeEnabled = false }]
+        };
+        var source = new Mock<IGameConfiguration>();
+        source.Setup(c => c.Read()).Returns(config);
+        var monitor = new Mock<IProcessMonitor>();
+        var ddc = new Controller();
+        var automation = new GameAutomationService(monitor.Object, source.Object, new Hdr(),
+            Mock.Of<IPlayTimeService>(), NullLogger<GameAutomationService>.Instance,
+            monitorModeController: ddc, timeProvider: new Clock());
+        using var release = new ManualResetEventSlim();
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        automation.Start();
+        ddc.State[0xF0] = 0; // A manual change before a forced idle evaluation.
+        ddc.BeforeRead = () =>
+        {
+            reading.TrySetResult();
+            if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("DDC read was not released.");
+        };
+        var reload = Task.Run(automation.ReloadConfig);
+        Task start = Task.CompletedTask;
+        try
+        {
+            await reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            start = Task.Run(() => monitor.Raise(m => m.ProcessStarted += null, new ProcessEventInfo("optout.exe", null, 123)));
+            Assert.True(SpinWait.SpinUntil(() => automation.GetGameStates().ContainsKey("optout"), TimeSpan.FromSeconds(5)));
+            release.Set();
+            await Task.WhenAll(reload, start).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(0u, ddc.State[0xF0]);
+        }
+        finally
+        {
+            release.Set();
+            await Task.WhenAll(reload, start).WaitAsync(TimeSpan.FromSeconds(5));
+            automation.Stop();
+        }
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -310,10 +434,12 @@ public sealed class MonitorModeAutomationTests
         public int Touches { get; private set; }
         public bool IsAvailable { get { Touches++; return true; } }
         public bool FailWrites { get; set; }
+        public Action? BeforeRead { get; set; }
         public Dictionary<byte, uint> State { get; } = new();
         public IReadOnlyDictionary<byte, uint>? TryReadState(IReadOnlyList<MonitorModeWrite> probeCodes)
         {
             Touches++;
+            BeforeRead?.Invoke();
             return new Dictionary<byte, uint>(State);
         }
         public void Apply(IReadOnlyList<MonitorModeWrite> writes)

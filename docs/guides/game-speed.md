@@ -4,6 +4,8 @@ GameHelper 可以在匹配到游戏进程后调用用户已安装的 Cheat Engin
 
 ## 配置
 
+桌面游戏库“设置与管理…”的主倍速滑块保留 0.1–10×，并拉宽常用的 1–2× 区间。可直接点击或拖动，聚焦滑块后也可用方向键按 0.1× 调整。
+
 ```yaml
 cheatEngine:
   executable: "C:\\Program Files\\Cheat Engine\\cheatengine-x86_64-SSE4-AVX2.exe"

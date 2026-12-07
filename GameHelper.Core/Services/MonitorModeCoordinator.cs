@@ -54,7 +54,8 @@ internal sealed class MonitorModeCoordinator
 
     internal object UpdateLock => _monitorModeUpdateLock;
 
-    internal sealed record Snapshot(bool AnyGameActive, bool Started);
+    internal enum GameActivity { Idle, SwitchPresets, KeepCurrent }
+    internal readonly record struct Snapshot(bool Started, GameActivity Activity);
 
     // Called with the service state lock held; these methods never enter UpdateLock.
     internal void Configure(MonitorModeSettings? settings)
@@ -100,13 +101,18 @@ internal sealed class MonitorModeCoordinator
             }
 
             Entry[] entries;
-            var anyGameActive = false;
+            Snapshot snapshot;
             lock (_stateLock)
             {
-                var snapshot = _captureSnapshot();
+                snapshot = _captureSnapshot();
                 entries = _entries;
                 if (!snapshot.Started || entries.Length == 0) return;
-                anyGameActive = snapshot.AnyGameActive;
+                if (snapshot.Activity == GameActivity.KeepCurrent)
+                {
+                    // Do not reassert either preset while only opted-out games are running.
+                    foreach (var entry in entries) entry.Last = null;
+                    return;
+                }
                 // 显示器从系统消失/回来会改变控制器可用性：这属于必须重新评估的变化
                 // （显示器离线期间档位可能停在被强制写入过的状态，回来需要对齐）。
                 // location=auto 且还没有坐标时，随 tick 自愈式重试坐标引导：
@@ -137,6 +143,12 @@ internal sealed class MonitorModeCoordinator
 
             }
 
+            bool IsCurrent()
+            {
+                lock (_stateLock) return ReferenceEquals(entries, _entries) && _captureSnapshot() == snapshot;
+            }
+
+            var anyGameActive = snapshot.Activity == GameActivity.SwitchPresets;
             // HDR and availability are evaluated for the bound display, not another screen.
             IReadOnlyList<HdrDisplayInfo> displays = [];
             bool known;
@@ -146,7 +158,7 @@ internal sealed class MonitorModeCoordinator
             {
                 try
                 {
-                    lock (_stateLock) if (!_captureSnapshot().Started || !ReferenceEquals(entries, _entries)) return;
+                    if (!IsCurrent()) return;
                     var display = known ? entry.Device.Resolve(displays) : null;
                     var pause = !known ? "无法确认显示设备状态" : display is null ? "设备离线或身份不唯一" : display.Enabled ? "该设备 HDR 已开启" : null;
                     if (pause is null && entries.Count(other => string.Equals(other.Device.Resolve(displays)?.DevicePath, display!.DevicePath, StringComparison.OrdinalIgnoreCase)) > 1)
@@ -168,11 +180,11 @@ internal sealed class MonitorModeCoordinator
                     var state = (anyGameActive, daylight, available, display!.DevicePath);
                     lock (_stateLock)
                     {
-                        if (!_captureSnapshot().Started || !ReferenceEquals(entries, _entries)) return;
+                        if (!ReferenceEquals(entries, _entries) || _captureSnapshot() != snapshot) return;
                         if (!forced && entry.Last == state) continue;
                         entry.Last = state;
                     }
-                    if (!_monitorModeScheduler.Update(entry.Plan, anyGameActive, entry.Controller, _logger, _timeProvider.GetLocalNow()))
+                    if (!_monitorModeScheduler.Update(entry.Plan, anyGameActive, entry.Controller, _logger, _timeProvider.GetLocalNow(), IsCurrent))
                         lock (_stateLock) entry.Last = null;
                 }
                 catch (Exception ex)

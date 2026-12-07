@@ -34,15 +34,23 @@ public sealed class MonitorControlService : IMonitorControlService
         }
 
         bool automationStarted = false;
+        bool monitorStarted = false;
         try
         {
-            _automationService.Start();
+            _automationService.Start(waitForProcessMonitor: true);
             automationStarted = true;
             _monitor.Start();
+            monitorStarted = true;
+            _automationService.OnProcessMonitorStarted();
             IsRunning = true;
         }
         catch
         {
+            if (monitorStarted)
+            {
+                try { _monitor.Stop(); }
+                catch { /* Continue rolling back automation if the monitor fails to stop. */ }
+            }
             if (automationStarted)
             {
                 try

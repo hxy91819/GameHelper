@@ -48,6 +48,28 @@ public sealed class ConfigurationContractTests : IDisposable
     }
 
     [Fact]
+    public void PerGameMonitorMode_OptionalYamlAndCatalogUpdateRoundTrip()
+    {
+        File.WriteAllText(ConfigPath, "games: [{dataKey: game, executable: game.exe}]");
+        var provider = new YamlConfigProvider(ConfigPath);
+        var catalog = new GameCatalogService(provider);
+        Assert.Null(Assert.Single(provider.Read().Games).MonitorModeEnabled);
+        catalog.Update("game", new() { DisplayName = "Renamed" });
+        Assert.DoesNotContain("monitorModeEnabled", File.ReadAllText(ConfigPath));
+
+        catalog.Update("game", new() { MonitorModeEnabled = false });
+        catalog.Update("game", new() { HdrEnabled = true });
+        var saved = Assert.Single(new YamlConfigProvider(ConfigPath).Read().Games);
+        Assert.False(saved.MonitorModeEnabled);
+        Assert.True(saved.HdrEnabled);
+        Assert.Contains("monitorModeEnabled: false", File.ReadAllText(ConfigPath));
+        Assert.True(YamlConfigValidator.Validate(ConfigPath).IsValid);
+
+        catalog.Update("game", new() { MonitorModeEnabled = true });
+        Assert.True(Assert.Single(new YamlConfigProvider(ConfigPath).Read().Games).MonitorModeEnabled);
+    }
+
+    [Fact]
     public void CatalogChanges_PreserveEveryUneditedGameField()
     {
         var provider = new YamlConfigProvider(ConfigPath);

@@ -15,6 +15,7 @@ public sealed record GameEntry
     public bool IsEnabled { get; init; } = true;
 
     public bool HdrEnabled { get; init; }
+    public bool? MonitorModeEnabled { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool Adult { get; init; }

@@ -22,7 +22,8 @@ namespace GameHelper.Tests
             Assert.Throws<InvalidOperationException>(() => service.Start());
 
             Assert.False(service.IsRunning);
-            automation.Verify(a => a.Start(), Times.Once);
+            automation.Verify(a => a.Start(true), Times.Once);
+            automation.Verify(a => a.OnProcessMonitorStarted(), Times.Never);
             automation.Verify(a => a.Stop(), Times.Once);
         }
 
@@ -47,7 +48,8 @@ namespace GameHelper.Tests
 
             service.Start();
             Assert.True(service.IsRunning);
-            automation.Verify(a => a.Start(), Times.Exactly(2));
+            automation.Verify(a => a.Start(true), Times.Exactly(2));
+            automation.Verify(a => a.OnProcessMonitorStarted(), Times.Once);
             automation.Verify(a => a.Stop(), Times.Once);
         }
 
@@ -110,7 +112,7 @@ namespace GameHelper.Tests
             service.Start();
 
             Assert.True(service.IsRunning);
-            automation.Verify(a => a.Start(), Times.Once);
+            automation.Verify(a => a.Start(true), Times.Once);
             monitor.Verify(m => m.Start(), Times.Once);
         }
     }

@@ -21,7 +21,8 @@ public sealed class MonitorModeScheduler
         bool anyGameActive,
         IMonitorModeController controller,
         ILogger logger,
-        DateTimeOffset localNow)
+        DateTimeOffset localNow,
+        Func<bool>? canWrite = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(controller);
@@ -43,6 +44,9 @@ public sealed class MonitorModeScheduler
             logger.LogDebug("Monitor already in {Mode} mode; no DDC/CI writes needed.", desiredMode);
             return true;
         }
+
+        // Reading the physical state may block while the game or settings change.
+        if (canWrite?.Invoke() == false) return false;
 
         var reason = isDaylight
             ? (anyGameActive ? "daylight with an active game" : "daylight without an active game")

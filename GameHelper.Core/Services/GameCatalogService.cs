@@ -127,6 +127,7 @@ public sealed class GameCatalogService : IGameCatalogService
             updated.DisplayName = request.ClearDisplayName ? null : request.DisplayName ?? existing.DisplayName;
             updated.IsEnabled = request.IsEnabled ?? existing.IsEnabled;
             updated.HdrEnabled = request.HdrEnabled ?? existing.HdrEnabled;
+            updated.MonitorModeEnabled = request.MonitorModeEnabled ?? existing.MonitorModeEnabled;
             updated.Adult = request.Adult ?? existing.Adult;
             updated.SpeedMultiplier = request.ClearSpeedMultiplier ? null : request.SpeedMultiplier ?? existing.SpeedMultiplier;
             updated.SpeedHotkeys = request.ClearSpeedHotkeys ? null : request.SpeedHotkeys ?? existing.SpeedHotkeys;
@@ -252,6 +253,7 @@ public sealed class GameCatalogService : IGameCatalogService
         DisplayName = config.DisplayName,
         IsEnabled = config.IsEnabled,
         HdrEnabled = config.HdrEnabled,
+        MonitorModeEnabled = config.MonitorModeEnabled,
         Adult = config.Adult,
         SpeedMultiplier = config.SpeedMultiplier,
         SpeedAttach = config.SpeedAttach,

@@ -11,7 +11,7 @@ public sealed class ConsoleGameSettingsTests
     {
         var backend = new FakeLibrary();
         var baseline = Row();
-        var draft = new ConsoleGameSettings(backend, baseline) { Hdr = true, UseDs4Windows = true, UseSpeed = true };
+        var draft = new ConsoleGameSettings(backend, baseline) { Hdr = true, SwitchMonitorMode = false, UseDs4Windows = true, UseSpeed = true };
         draft.AdjustSpeed(1);
         await draft.SaveAsync();
         var request = Assert.Single(backend.Requests);
@@ -20,6 +20,7 @@ public sealed class ConsoleGameSettingsTests
         Assert.Equal("game", request.DataKey);
         var saved = Assert.IsType<GameConfig>(request.Game);
         Assert.True(saved.HdrEnabled); Assert.Equal(1.6, saved.SpeedMultiplier);
+        Assert.False(saved.MonitorModeEnabled);
         Assert.Equal(LibraryGameItem.DefaultDs4WindowsPath, saved.Launch!.Ds4WindowsPath);
         Assert.Equal(baseline.Config.Launch!.Target, saved.Launch.Target);
         Assert.Equal("--safe", saved.Launch.Arguments);
@@ -29,6 +30,7 @@ public sealed class ConsoleGameSettingsTests
         Assert.Same(baseline.Config.Actions, saved.Actions);
         Assert.Same(baseline.Config.SpeedHotkeys, saved.SpeedHotkeys);
         Assert.False(baseline.Config.HdrEnabled);
+        Assert.Null(baseline.Config.MonitorModeEnabled);
         Assert.Null(baseline.Config.SpeedMultiplier);
         Assert.Null(baseline.Config.Launch.Ds4WindowsPath);
     }

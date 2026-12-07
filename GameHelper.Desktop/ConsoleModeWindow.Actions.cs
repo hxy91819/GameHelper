@@ -324,7 +324,7 @@ internal sealed partial class ConsoleModeWindow
             for (int i=0;i<menuRows.Count;i++)
             {
                 var row = menuRows[i];
-                var description = row.Label.StartsWith("当前游戏设置", StringComparison.Ordinal) ? "自动 HDR、DS4Windows 与游戏倍速"
+                var description = row.Label.StartsWith("当前游戏设置", StringComparison.Ordinal) ? "自动 HDR、显示器预设、DS4Windows 与游戏倍速"
                     : row.Label.Contains("临时开关", StringComparison.Ordinal) ? "只调整显示器当前状态，不修改游戏自动 HDR 配置"
                     : row.Label.Contains("结束", StringComparison.Ordinal) || row.Label is "重启电脑" or "关闭电脑" ? "执行前需要确认，请先保存游戏进度"
                     : !row.Enabled ? "当前不可用" : null;

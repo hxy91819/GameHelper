@@ -50,6 +50,10 @@ public class GameConfig
     /// </summary>
     public bool HdrEnabled { get; set; } = false;
 
+    /// <summary>When false, this game does not participate in automatic DDC preset switching. Omitted preserves participation.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? MonitorModeEnabled { get; set; }
+
     /// <summary>
     /// Optional Cheat Engine speed multiplier. A null value leaves the game speed unchanged.
     /// </summary>

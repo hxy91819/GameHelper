@@ -10,7 +10,10 @@ public interface IGameAutomationService
     /// Initializes the automation pipeline (load config, subscribe to monitor events).
     /// Call once during application startup.
     /// </summary>
-    void Start();
+    void Start(bool waitForProcessMonitor);
+
+    /// <summary>Enables preset evaluation after the process monitor's initial observations have been delivered.</summary>
+    void OnProcessMonitorStarted();
 
     /// <summary>
     /// Reloads configuration from the backing store and refreshes in-memory
