@@ -51,8 +51,17 @@ internal sealed class SteamPosterLibrary
         var found = await SearchAsync(title, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (HasAssociation(dataKey) || SteamArtworkNameMatcher.BestMatch(title, found) is not { } exact) return false;
-        await Task.Run(() => Associate(dataKey, exact.AppId), cancellationToken);
-        return true;
+        return await Task.Run(() => TryAssociateMissing(dataKey, exact.AppId), cancellationToken);
+    }
+    /// <summary>Automatic matches never replace an association the user saved while the search was running.</summary>
+    private bool TryAssociateMissing(string dataKey, uint appId)
+    {
+        lock (_saveGate)
+        {
+            if (HasAssociation(dataKey)) return false;
+            SaveCore(dataKey, appId);
+            return true;
+        }
     }
     internal async Task<ImageSource?> PreviewAsync(uint appId, CancellationToken cancellationToken)
     {

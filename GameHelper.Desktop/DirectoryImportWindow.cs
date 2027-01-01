@@ -31,7 +31,7 @@ internal sealed class DirectoryImportWindow : Window
         var title = new TextBlock { FontSize = 25, FontWeight = FontWeights.SemiBold };
         header.Children.Add(title);
         header.Children.Add(new TextBlock { Text = scan.Root, Foreground = ThemeBrushes.Get("Muted"), TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = scan.Root, Margin = new Thickness(0, 8, 0, 10) });
-        header.Children.Add(new TextBlock { Text = "默认不勾选。每个游戏目录只选择一个程序；推荐仅供参考，请确认名称、依据和完整路径后添加。已在游戏库和已忽略的目录默认收起，不是游戏的目录可点右侧“忽略此目录”。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+        header.Children.Add(new TextBlock { Text = "默认不勾选。每个游戏目录只选择一个程序；推荐仅供参考，请确认名称、依据和完整路径后添加。已在游戏库和已忽略的目录默认收起，不是游戏的目录可点右侧“忽略此目录”。添加后会在后台自动匹配 Steam 海报。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
         if (scan.Truncated || scan.SkippedDirectories > 0)
             header.Children.Add(new TextBlock { Text = $"{(scan.Truncated ? "扫描已到达数量、深度或时间上限，请缩小目录重扫。" : "") } 跳过 {scan.SkippedDirectories} 个无法读取的目录。", Foreground = ThemeBrushes.Get("Warning"), TextWrapping = TextWrapping.Wrap });
         var search = new TextBox { ToolTip = "按游戏名或路径筛选", Margin = new Thickness(0, 6, 0, 12) };

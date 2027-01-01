@@ -95,7 +95,11 @@ public sealed class SteamArtworkClient(HttpClient http, string cacheDirectory,
                        from term in terms
                        select SearchStoreAsync(term, locale.Language, locale.Country, timeout.Token, cancellationToken);
         // Merge in locale order, irrespective of which request returns first, to retain localized labels.
-        foreach (var batch in await Task.WhenAll(searches))
+        var batches = await Task.WhenAll(searches);
+        cancellationToken.ThrowIfCancellationRequested();
+        // One locale may fail on its own; when every request failed this is an outage, not an empty result.
+        if (batches.All(batch => batch is null)) throw new HttpRequestException("Steam 搜索请求失败，请检查网络后重试。");
+        foreach (var batch in batches.OfType<IReadOnlyList<SteamArtworkGame>>())
         {
             foreach (var item in batch)
             {
@@ -126,7 +130,8 @@ public sealed class SteamArtworkClient(HttpClient http, string cacheDirectory,
             .OrderByDescending(item => SteamArtworkNameMatcher.Score(query, item)).Take(20).ToList();
     }
 
-    private async Task<IReadOnlyList<SteamArtworkGame>> SearchStoreAsync(
+    /// <summary>Returns null when the request itself failed.</summary>
+    private async Task<IReadOnlyList<SteamArtworkGame>?> SearchStoreAsync(
         string term, string language, string country, CancellationToken timeout, CancellationToken cancellationToken)
     {
         var found = new List<SteamArtworkGame>();
@@ -143,7 +148,7 @@ public sealed class SteamArtworkClient(HttpClient http, string cacheDirectory,
                 found.Add(new(number, title, language == "english" ? title : null));
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidDataException or OperationCanceledException) { cancellationToken.ThrowIfCancellationRequested(); }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidDataException or OperationCanceledException) { cancellationToken.ThrowIfCancellationRequested(); return null; }
         return found;
     }
 

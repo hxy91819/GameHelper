@@ -597,7 +597,49 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
         try { await _sideWrites.WaitAsync(); try { await Task.Run(save); } finally { _sideWrites.Release(); } }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { Status += " 扫描记录未能保存：" + ex.Message; }
     }
-    public Task ImportDirectoryAsync(IReadOnlyList<LocalGameCandidate> games) => RunAsync(() => SendAsync(new GameLibraryRequest { Operation = GameLibraryOperation.ImportDirectory, LocalGames = games }));
+    public async Task ImportDirectoryAsync(IReadOnlyList<LocalGameCandidate> games)
+    {
+        string[] added = [];
+        await RunAsync(async () =>
+        {
+            var known = _gameIndex.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            await SendAsync(new GameLibraryRequest { Operation = GameLibraryOperation.ImportDirectory, LocalGames = games });
+            added = _gameIndex.Keys.Where(key => !known.Contains(key)).ToArray();
+        });
+        if (added.Length == 0 || !_posters.AllowNetwork || _lifetime.IsCancellationRequested) return;
+        Status += " 正在后台匹配海报…";
+        // Import returns immediately; successive imports share one sequential queue.
+        PosterMatching = MatchImportedPostersAsync(PosterMatching, added, _lifetime.Token);
+    }
+    /// <summary>Background poster queue for imported games; it never faults and ends with this window.</summary>
+    internal Task PosterMatching { get; private set; } = Task.CompletedTask;
+    private async Task MatchImportedPostersAsync(Task previous, string[] keys, CancellationToken cancellationToken)
+    {
+        await previous;
+        int matched = 0, pending = 0, failures = 0;
+        foreach (var key in keys)
+        {
+            if (cancellationToken.IsCancellationRequested) return;
+            // Refreshes may replace items, and the game may have been removed or made private while queued.
+            if (!_gameIndex.TryGetValue(key, out var game) || game.SavedAdult) continue;
+            try
+            {
+                if (await AutoMatchPosterAsync(game, cancellationToken)) matched++;
+                else if (CanAutoMatchPoster(game)) pending++;
+                failures = 0;
+            }
+            catch (Exception) when (cancellationToken.IsCancellationRequested) { return; }
+            catch (Exception)
+            {
+                pending++;
+                // Offline or rate limited: stop instead of hammering Steam for the rest of a large import.
+                if (++failures == 3) break;
+            }
+        }
+        if (cancellationToken.IsCancellationRequested || IsBusy) return;
+        if (failures == 3) Status = $"已自动匹配 {matched} 款海报；网络或保存连续失败，已停止，可稍后用“按名称补全海报”重试。";
+        else if (matched + pending > 0) Status = $"已自动匹配 {matched} 款海报。" + (pending > 0 ? $" {pending} 款未匹配，可用“按名称补全海报”确认。" : "");
+    }
     internal Task<IReadOnlyList<GameHelper.Infrastructure.Artwork.SteamArtworkGame>> SearchPostersAsync(string query, CancellationToken cancellationToken) => _posters.SearchAsync(query, cancellationToken);
     internal IReadOnlyList<LibraryGameItem> MissingPosters(bool includeUnavailable) => _games.Where(game => game.SavedAdult == InAdultCollection
         && (!game.ArtworkIsCover || game.BannerArtwork is null)
@@ -608,6 +650,9 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
         await game.ArtworkLoading.WaitAsync(cancellationToken);
         if (!CanAutoMatchPoster(game)) return false;
         if (!await _posters.MatchNameAsync(game.DataKey, game.Name, cancellationToken)) return false;
+        cancellationToken.ThrowIfCancellationRequested();
+        // A refresh may have replaced the item during the search; show the poster on the one in the library now.
+        if (_gameIndex.TryGetValue(game.DataKey, out var current)) game = current;
         // A short-lived dialog only cancels its wait. Shared downloads belong to this library window.
         game.ArtworkLoading = game.LoadArtworkAsync(_posters, _lifetime.Token);
         await game.ArtworkLoading.WaitAsync(cancellationToken);

@@ -93,19 +93,97 @@ public sealed class SteamPosterLifecycleTests
         finally { Directory.Delete(root, true); }
     });
 
-    private sealed class AutomaticSearchHandler(byte[] image) : HttpMessageHandler
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task DirectoryImport_ReturnsBeforeBackgroundMatchAndKeepsManualChoice(bool manual) => OnSta(async () =>
     {
+        var root = Path.Combine(Path.GetTempPath(), "gh-poster-import", Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root);
+        try
+        {
+            WriteImage(Path.Combine(root, "cover.png"), 200, 300);
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var http = new HttpClient(new AutomaticSearchHandler(File.ReadAllBytes(Path.Combine(root, "cover.png")), gate.Task));
+            var posters = new SteamPosterLibrary(Path.Combine(root, "config.yml"), true,
+                new SteamArtworkClient(http, Path.Combine(root, "cache"), LocalGameArtwork.IsValidPoster), _ => null);
+            static GameHelper.Core.Models.LibraryGame Row(string key, string name) => new()
+            { Config = new() { DataKey = key, Executable = "unlocated.exe", DisplayName = name }, Installation = new(GameHelper.Core.Models.GameInstallationState.Installed, "test") };
+            var rows = new List<GameHelper.Core.Models.LibraryGame> { Row("existing", "Astral Ascent") };
+            var backend = new Mock<IGameLibrary>();
+            backend.Setup(item => item.ExecuteAsync(It.IsAny<GameHelper.Core.Models.GameLibraryRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((GameHelper.Core.Models.GameLibraryRequest request, CancellationToken _) =>
+                {
+                    if (request.Operation == GameHelper.Core.Models.GameLibraryOperation.ImportDirectory)
+                        rows.AddRange([Row("astral", "Astral Ascent"), Row("other", "Completely Different")]);
+                    return Task.FromResult(new GameHelper.Core.Models.GameLibraryResponse { Success = true, Games = rows.ToList() });
+                });
+            using var model = new LibraryViewModel(backend.Object, null, posters);
+            await model.RefreshAsync();
+            await model.ImportDirectoryAsync([new("Astral Ascent", @"C:\Games\Astral\game.exe", "Astral", true, false)]);
+            Assert.True(model.Ready);
+            Assert.False(model.PosterMatching.IsCompleted);
+            if (manual) posters.Associate("astral", 42);
+            gate.SetResult();
+            await model.PosterMatching;
+            Assert.Equal(manual ? 42u : 1280930u, posters.AssociatedAppId("astral"));
+            Assert.Equal(!manual, model.ConsoleGames.Single(game => game.DataKey == "astral").ArtworkIsCover);
+            Assert.False(posters.HasAssociation("other"));
+            Assert.False(posters.HasAssociation("existing"));
+            Assert.Contains("按名称补全海报", model.Status);
+        }
+        finally { Directory.Delete(root, true); }
+    });
+
+    [Fact]
+    public Task DirectoryImport_StopsBackgroundMatchAfterThreeOutages() => OnSta(async () =>
+    {
+        var root = Path.Combine(Path.GetTempPath(), "gh-poster-outage", Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root);
+        try
+        {
+            using var handler = new OutageHandler(); using var http = new HttpClient(handler);
+            var posters = new SteamPosterLibrary(Path.Combine(root, "config.yml"), true, new SteamArtworkClient(http, root, _ => false), _ => null);
+            var backend = new Mock<IGameLibrary>();
+            backend.Setup(item => item.ExecuteAsync(It.IsAny<GameHelper.Core.Models.GameLibraryRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new GameHelper.Core.Models.GameLibraryResponse
+                {
+                    Success = true,
+                    Games = Enumerable.Range(1, 5).Select(index => new GameHelper.Core.Models.LibraryGame
+                    { Config = new() { DataKey = "g" + index, Executable = "unlocated.exe", DisplayName = "Game" + index }, Installation = new(GameHelper.Core.Models.GameInstallationState.Installed, "test") }).ToList()
+                });
+            using var model = new LibraryViewModel(backend.Object, null, posters);
+            await model.ImportDirectoryAsync([]);
+            await model.PosterMatching;
+            Assert.Equal(3, handler.Terms.Count);
+            Assert.Contains("连续失败", model.Status);
+        }
+        finally { Directory.Delete(root, true); }
+    });
+
+    private sealed class OutageHandler : HttpMessageHandler
+    {
+        public System.Collections.Concurrent.ConcurrentDictionary<string, bool> Terms { get; } = new();
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            var query = request.RequestUri!.Query;
+            if (request.RequestUri.AbsolutePath.Contains("storesearch")) Terms.TryAdd(query[query.IndexOf("term=", StringComparison.Ordinal)..], true);
+            throw new HttpRequestException("offline");
+        }
+    }
+
+    private sealed class AutomaticSearchHandler(byte[] image, Task? searchGate = null) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (searchGate is not null && request.RequestUri!.AbsolutePath.Contains("storesearch")) await searchGate.WaitAsync(cancellationToken);
             if (request.RequestUri!.Host == "shared.steamstatic.com")
             {
                 var content = new ByteArrayContent(image); content.Headers.ContentType = new("image/png");
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
             }
             var json = request.RequestUri.Host == "store.steampowered.com"
                 ? """{"items":[{"id":1280930,"name":"星界战士","type":"app"},{"id":2633220,"name":"Astral Ascent Artbook","type":"app"}]}"""
                 : """{"response":{"store_items":[{"appid":1280930,"name":"Astral Ascent","type":0},{"appid":2633220,"name":"Astral Ascent Artbook","type":4}]}}""";
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) };
         }
     }
 
