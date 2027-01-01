@@ -1,18 +1,21 @@
 ---
 name: gamehelper-cover-art
-description: "给 GameHelper 游戏库手动补充 Steam 封面（海报）。用户说“补封面”“补海报”“缺封面的都找下”“匹配海报”时使用；只写本地海报关联与缓存，不删条目、不改启动配置。"
+description: "给 GameHelper 游戏库手动补充封面（海报）。用户说“补封面”“补海报”“缺封面的都找下”“匹配海报”时使用；有 Steam 页写 AppID 关联，没有就放本地 covers 竖图 + 横图，不删条目、不改启动配置。"
 ---
 
 # GameHelper 封面补充
 
-给已安装的 GameHelper 游戏库补 Steam 竖版封面。全程是数据操作，不需要重新编译或部署；桌面端只认 Steam AppID，因此没有 Steam 商店页的游戏只能保留字母占位。
+给已安装的 GameHelper 游戏库补封面。全程是数据操作，不需要重新编译或部署。两条路径：
+
+- **有 Steam 商店页** → 写 `dataKey → AppID` 关联并下载胶囊图（`poster-tool`）。
+- **没有 Steam 商店页**（主机独占、itch.io、自有渠道）→ 不伪造 AppID，把官方图放进 `covers\`，竖图和横图都要放（`local-cover-tool`）。找图的具体渠道与网络可达性见 [references/cover-sourcing.md](references/cover-sourcing.md)。
 
 ## 边界
 
-- 只改 `%AppData%\GameHelper` 下的海报数据：`config.yml` 里的游戏清单只读，`config.yml.desktop-artwork.json` 存 `dataKey → AppID`，`cache\steam-posters\<appid>.jpg` 是桌面端优先读取的图片缓存。
+- 只改 `%AppData%\GameHelper` 下的海报数据：`config.yml` 里的游戏清单只读，`config.yml.desktop-artwork.json` 存 `dataKey → AppID`，`cache\steam-posters\<appid>.jpg` 是桌面端优先读取的图片缓存，`covers\<dataKey>.jpg` / `covers\<dataKey>.banner.jpg` 是无 Steam 身份时的本地封面。
 - 不删除游戏、不改 `executable` / `launch`、不动历史时长；用户要求合并重复条目时再单独处理。
-- 不伪造 AppID。找不到 Steam 商店页（如 古龙风云录、Harem Hotel、JinGu、That New Teacher）就如实报告并保留占位。
-- 关联文件只在游戏库窗口创建时读取一次；写完必须关闭并重新打开游戏库窗口才能看到。主机热重载配置与海报无关。
+- 不伪造 AppID。找不到 Steam 商店页（如 古龙风云录、Harem Hotel、JinGu、That New Teacher）就走本地封面，不要硬塞一个近似游戏的 AppID。
+- AppID 关联文件只在游戏库窗口创建时读取一次；写完必须关闭并重新打开游戏库窗口才能看到（本地 `covers\` 不同，每次加载都重读，点“刷新”即可）。主机热重载配置与海报无关。
 - **SQLite 激活后关联真身在数据库里**：`%AppData%\GameHelper\userdata.db` 存在且 `migration_state` 有 `activated` 行时，桌面端从 `artwork_links` 表读关联，`config.yml.desktop-artwork.json` 只是单向兼容投影。此时 `poster-tool Add` 只写 JSON，会在几十秒内被下一次全量投影（任何桌面保存都会触发 `SqliteLegacyCompatibility.ExportAsync` 重写全部侧文件）按数据库真身覆写掉。先探明模式再动手。
 
 ## SQLite 模式写入配方
@@ -27,7 +30,7 @@ description: "给 GameHelper 游戏库手动补充 Steam 封面（海报）。�
 
 ## 数据与解析顺序
 
-- 桌面端解析：手动关联 → 启动入口里的 `steam://rungameid/<id>`、`.url`、`steam_appid.txt`、Steam `appmanifest` → `%AppData%\GameHelper\cache\steam-posters\<id>.jpg` → Steam 客户端 `appcache\librarycache` → exe 图标。
+- 桌面端解析：手动关联 → 启动入口里的 `steam://rungameid/<id>`、`.url`、`steam_appid.txt`、Steam `appmanifest` → `%AppData%\GameHelper\cache\steam-posters\<id>.jpg` → Steam 客户端 `appcache\librarycache` → `covers\<dataKey>`（仅无 Steam 身份时）→ exe 图标。
 - 关联文件是 UTF-8。用 Windows PowerShell 5.1 读写时必须显式指定 UTF8，否则中文 `dataKey` 会乱码。
 
 ## 流程
@@ -53,6 +56,23 @@ description: "给 GameHelper 游戏库手动补充 Steam 封面（海报）。�
 
 `-ConfigPath <沙盒目录>\config.yml` 可把整套读写指向复制出来的配置做演练，缓存与关联文件都会落在同目录。
 
+## 无 Steam 商店页：本地封面
+
+确认没有 Steam 身份（两轮 Search 都没有 `type=app`，目录里也没有 `steam_appid.txt` / `steam://` 入口）后走这条线，**只写 `covers\`，不碰关联表和数据库**。
+
+```powershell
+# 一次写入竖图 + 自动生成横图（IGDB 原图地址的拿法见 references/cover-sourcing.md）
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents\skills\gamehelper-cover-art\scripts\local-cover-tool.ps1 -Action Install -DataKey cadence -ImageUrl https://images.igdb.com/igdb/image/upload/t_original/cob88s.jpg
+# 只重算横图 / 校验尺寸体积可解码
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents\skills\gamehelper-cover-art\scripts\local-cover-tool.ps1 -Action Banner -DataKey cadence
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents\skills\gamehelper-cover-art\scripts\local-cover-tool.ps1 -Action Check  -DataKey cadence
+```
+
+- **竖图和横图必须都放**：桌面端判定缺海报是 `!ArtworkIsCover || BannerArtwork is null`，只放竖图仍会留在“海报补全”列表里，继续旅程和详情卡顶部也没有图。
+- 图源优先级、各站点可达性、banner 合成配方（逐行复制边界像素，接缝差 ≤3 色阶）都写在 [references/cover-sourcing.md](references/cover-sourcing.md)。别用“整图模糊压暗”或“16:9 促销图”凑数。
+- 卡片是 2:3 cover 裁剪：3:4 竖图安全（左右各裁约 4%），16:9 只剩中间 37%。宽度 <200 或 >8192、文件 >5 MiB 会被直接丢弃。
+- 本地封面每次加载都重新读文件，游戏库点“刷新”即可看到，**不用重启后台或桌面进程**。
+
 ## 常见坑
 
 - **国区搜索漏结果**：`l=schinese&cc=CN` 会漏掉成人/未过审游戏（Being a DIK、SEXNATURAL、Yakuza Rogue 等都只在 US 商店返回）。统一先搜 `cc=US&l=english`，再用中文补一遍。
@@ -61,9 +81,10 @@ description: "给 GameHelper 游戏库手动补充 Steam 封面（海报）。�
 - **同名多条**：同一游戏可能在配置里有多条（如 Shambles 的旧目录）；先确认要改的 `dataKey`，不要靠显示名猜。
 - **共享工作区**：可能还有别的实例或 worktree 在用同一份 AppData；不要杀进程、不要改 `config.yml`，只写海报关联和缓存。
 - **匹配器已升级（2026-10-30）**：桌面“海报补全”对话框的自动最佳匹配已能覆盖版本号文件名（`Orc.Massage.v07.08.2023` → Orc Massage）与结尾别词（`NTRaholic` → NTRaholic Remix）；本技能仍用于 CLI 批量盘点/写入及无商店页的如实报告。别词白名单与规则见 `docs/guides/game-library.md` 的 Steam 海报一节。
-- **无商店页走本地封面（2026-10-30）**：itch.io 等无 Steam 页游戏不写关联、不伪造 AppID——把图片放到 `%AppData%\GameHelper\covers\<dataKey>.jpg|jpeg|png` 即自动显示（poster-tool List 已把 covers 计入"有封面"）。本网络到 itch.io 直连不通（DuckDuckGo/jina 同样被墙），拿不到图时如实报告"图待用户放入 covers 文件夹"，别硬凑 Bing 国内版（成人内容全被过滤）。
+- **无商店页走本地封面（2026-12 更新）**：itch.io / 主机独占等无 Steam 页的游戏不写关联、不伪造 AppID——把 `covers\<dataKey>.jpg`（竖图）和 `covers\<dataKey>.banner.jpg`（横图）放齐即自动显示，`poster-tool List` 已把 covers 计入“有封面”。**找图这件事不好找**：搜索引擎、SteamGridDB、GameFAQs、Fandom、各种价格站基本都 403 或不可达，唯一稳定通的是 `images.igdb.com`；完整渠道表与踩坑记录见 [references/cover-sourcing.md](references/cover-sourcing.md)，重查网络前先读它。
 
 ## 完成判据
 
 - `Verify` 的 stale 和 missing 为 0（或剩下的都确认没有 Steam 页）；SQLite 模式下用 python 只读查询核对 `artwork_links` 行确实写入。
-- 重开后的游戏库窗口能看到新封面；没有 Steam 页的条目保持字母占位，并在汇报里列出来。SQLite 模式下"重开"指整个桌面 App 重启。
+- 走本地封面的条目要 `local-cover-tool.ps1 -Action Check` 竖图/横图双 PASS。
+- 重开后的游戏库窗口能看到新封面（本地封面点“刷新”即可，关联表改动需重启 App）。拿不到图时如实列出剩余条目，不要编 AppID 或用无关素材凑数。
