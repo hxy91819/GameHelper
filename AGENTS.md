@@ -58,6 +58,7 @@
 - Cache keys derived from recycled OS resources require timely eviction; do not assume the key space is unique for the lifetime of the cache.
 
 ## Testing Expectations
+- 交付不要求独立代码审查（含全局 `autoreview` 技能）；仅在用户要求时执行。
 - Run `dotnet build GameHelper.sln` from the repository root and ensure it completes without compilation errors before submitting any changes.
 - Run `dotnet test GameHelper.sln` from the repository root after making code changes.
 - If `dotnet test` cannot run in the execution environment (e.g., SDK not installed), report the failure reason in your final message.
