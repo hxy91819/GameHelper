@@ -649,7 +649,8 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
     {
         await game.ArtworkLoading.WaitAsync(cancellationToken);
         if (!CanAutoMatchPoster(game)) return false;
-        if (!await _posters.MatchNameAsync(game.DataKey, game.Name, cancellationToken)) return false;
+        if (!await _posters.MatchNameAsync(game.DataKey, game.Name, cancellationToken)
+            && !await _posters.MatchNintendoAsync(game.DataKey, game.Name, game.Executable, game.Target, cancellationToken)) return false;
         cancellationToken.ThrowIfCancellationRequested();
         // A refresh may have replaced the item during the search; show the poster on the one in the library now.
         if (_gameIndex.TryGetValue(game.DataKey, out var current)) game = current;
@@ -662,6 +663,19 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
     }
     internal Task<System.Windows.Media.ImageSource?> PreviewPosterAsync(uint appId, CancellationToken cancellationToken)
         => _posters.PreviewAsync(appId, _lifetime.Token).WaitAsync(cancellationToken);
+    internal Task<PosterSearch> SearchPosterCandidatesAsync(string query, string title, CancellationToken cancellationToken) => _posters.SearchCandidatesAsync(query, title, cancellationToken);
+    internal Task<System.Windows.Media.ImageSource?> PreviewPosterAsync(PosterCandidate candidate, CancellationToken cancellationToken)
+        => candidate.Steam is { } steam ? PreviewPosterAsync(steam.AppId, cancellationToken) : _posters.PreviewAsync(candidate.Nintendo!, cancellationToken);
+    /// <summary>Associates a Steam result, or stores missing Nintendo images as local covers; false means nothing was missing.</summary>
+    internal async Task<bool> UsePosterAsync(LibraryGameItem game, PosterCandidate candidate, CancellationToken cancellationToken, bool refresh = true)
+    {
+        if (candidate.Steam is { } steam) { await AssociatePosterAsync(game, steam.AppId, refresh); return true; }
+        if (!await _posters.UseNintendoAsync(game.DataKey, game.Executable, game.Target, candidate.Nintendo!, cancellationToken)) return false;
+        if (_gameIndex.TryGetValue(game.DataKey, out var current)) game = current;
+        game.ArtworkLoading = game.LoadArtworkAsync(_posters, _lifetime.Token);
+        await game.ArtworkLoading.WaitAsync(cancellationToken);
+        return true;
+    }
     internal Task WaitForArtworkAsync() => Task.WhenAll(_games.Select(game => game.ArtworkLoading));
     internal int PosterCount => _games.Count(game => game.ArtworkIsCover);
     internal async Task AssociatePosterAsync(LibraryGameItem game, uint? appId, bool refresh = true)

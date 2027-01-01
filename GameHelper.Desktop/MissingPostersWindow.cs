@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
-using GameHelper.Infrastructure.Artwork;
 
 namespace GameHelper.Desktop;
 
@@ -40,7 +39,7 @@ internal sealed class MissingPostersWindow : Window
         var root = new DockPanel { Margin = new Thickness(24) };
         var heading = new StackPanel();
         heading.Children.Add(new TextBlock { Text = "让游戏库有封面", FontSize = 26, FontWeight = FontWeights.SemiBold });
-        heading.Children.Add(new TextBlock { Text = "列出缺少竖图或横图的游戏。已有竖图或 Steam 关联不会被自动替换，可手动选择本体重试。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) });
+        heading.Children.Add(new TextBlock { Text = "列出缺少竖图或横图的游戏，先搜索 Steam，没有可靠结果时再查任天堂欧洲站。已有竖图或 Steam 关联不会被自动替换，可手动选择本体重试。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) });
         heading.Children.Add(_include); heading.Children.Add(_autoApply); DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
         var footer = new DockPanel { Margin = new Thickness(0, 18, 0, 0) };
         DockPanel.SetDock(_apply, Dock.Right); footer.Children.Add(_apply);
@@ -95,7 +94,7 @@ internal sealed class MissingPostersWindow : Window
         _working = busy;
         _search.IsEnabled = !busy; _automatic.IsEnabled = !busy; _include.IsEnabled = !busy; _games.IsEnabled = !busy;
         _autoApply.IsEnabled = !busy;
-        _apply.IsEnabled = !busy && _results.SelectedItem is SteamArtworkGame && _games.SelectedItem is LibraryGameItem;
+        _apply.IsEnabled = !busy && _results.SelectedItem is PosterCandidate && _games.SelectedItem is LibraryGameItem;
     }
 
     private async Task SearchAsync()
@@ -103,27 +102,31 @@ internal sealed class MissingPostersWindow : Window
         if (_working || _closed) return;
         var request = ++_request;
         Busy(true); _preview.Source = null; _identity.Text = ""; _results.ItemsSource = null;
-        _status.Text = "正在按名称搜索 Steam…";
+        _status.Text = "正在按名称搜索 Steam 与任天堂…";
         try
         {
-            var found = await _model.SearchPostersAsync(_query.Text, _token);
+            var selected = _games.SelectedItem as LibraryGameItem;
+            var search = await _model.SearchPosterCandidatesAsync(_query.Text, selected?.Name ?? _query.Text, _token);
+            var found = search.Candidates;
             if (_closed || request != _request) return;
             _results.ItemsSource = found;
             _status.Text = found.Count == 0 ? "没有找到结果，可尝试原文名称或调整关键词。单款匹配入口也支持商店链接 / App ID。" : $"找到 {found.Count} 个结果。选择后可预览，确认名称和版本再应用。";
-            if (_games.SelectedItem is LibraryGameItem game)
+            if (selected is { } game)
             {
-                var best = SteamArtworkNameMatcher.BestMatch(game.Name, found);
-                _results.SelectedItem = best ?? found.FirstOrDefault(item => item.IsGame == true);
+                var best = search.Best;
+                _results.SelectedItem = best ?? found.FirstOrDefault(item => item.Steam?.IsGame == true) ?? found.FirstOrDefault(item => item.Nintendo is not null);
                 if (best is not null && _autoApply.IsChecked == true)
                     await game.ArtworkLoading.WaitAsync(_token);
                 if (best is not null && _autoApply.IsChecked == true && _model.CanAutoMatchPoster(game))
                 {
                     _token.ThrowIfCancellationRequested();
-                    await _model.AssociatePosterAsync(game, best.AppId, refresh: false);
-                    if (!_closed) _status.Text = $"已自动采用最佳匹配：{best.Name} · Steam {best.AppId}。可手动选择其他结果替换。";
+                    var used = await _model.UsePosterAsync(game, best, _token, refresh: false);
+                    if (!_closed) _status.Text = best.Steam is { } steam ? $"已自动采用最佳匹配：{steam.Name} · Steam {steam.AppId}。可手动选择其他结果替换。"
+                        : used ? $"已自动采用任天堂图片：{best.Nintendo!.Name}，保存为本地封面。" : "已有本地封面，未作更改。";
                 }
                 else if (best is null && found.Count > 0) _status.Text = "候选结果接近或匹配度不足，请预览后选择；不会把续作、DLC 或画集自动用作原版海报。";
             }
+            if (!_closed && search.Warning is { } warning) _status.Text += " " + warning;
         }
         catch (Exception ex) { if (!_closed) _status.Text = "搜索暂不可用，可重试：" + ex.Message; }
         finally { if (!_closed) Busy(false); }
@@ -131,13 +134,13 @@ internal sealed class MissingPostersWindow : Window
 
     private async Task PreviewAsync()
     {
-        _apply.IsEnabled = !_working && _results.SelectedItem is SteamArtworkGame && _games.SelectedItem is LibraryGameItem;
-        if (_results.SelectedItem is not SteamArtworkGame candidate) { _preview.Source = null; _identity.Text = ""; return; }
+        _apply.IsEnabled = !_working && _results.SelectedItem is PosterCandidate && _games.SelectedItem is LibraryGameItem;
+        if (_results.SelectedItem is not PosterCandidate candidate) { _preview.Source = null; _identity.Text = ""; return; }
         var request = _request;
-        _identity.Text = $"{candidate.Name}\nSteam {candidate.AppId}"; _preview.Source = null;
+        _identity.Text = candidate.Identity; _preview.Source = null;
         try
         {
-            var image = await _model.PreviewPosterAsync(candidate.AppId, _token);
+            var image = await _model.PreviewPosterAsync(candidate, _token);
             if (!_closed && request == _request && _results.SelectedItem == candidate) _preview.Source = image;
         }
         catch (Exception ex) { if (!_closed && _results.SelectedItem == candidate) _identity.Text += "\n海报预览暂不可用：" + ex.Message; }
@@ -145,12 +148,12 @@ internal sealed class MissingPostersWindow : Window
 
     private async Task ApplyAsync()
     {
-        if (_working || _closed || _games.SelectedItem is not LibraryGameItem game || _results.SelectedItem is not SteamArtworkGame candidate) return;
+        if (_working || _closed || _games.SelectedItem is not LibraryGameItem game || _results.SelectedItem is not PosterCandidate candidate) return;
         Busy(true);
         try
         {
-            await _model.AssociatePosterAsync(game, candidate.AppId);
-            if (!_closed) _status.Text = game.ArtworkIsCover ? $"已为“{game.Name}”保存海报。" : "已保存关联，图片暂不可用，可稍后重试。";
+            var used = await _model.UsePosterAsync(game, candidate, _token);
+            if (!_closed) _status.Text = !used ? "没有可补的图片；已有本地封面不会被覆盖。" : game.ArtworkIsCover ? $"已为“{game.Name}”保存海报。" : "已保存关联，图片暂不可用，可稍后重试。";
         }
         catch (Exception ex) { if (!_closed) _status.Text = "关联未完成：" + ex.Message; }
         finally { if (!_closed) Busy(false); }

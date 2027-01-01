@@ -60,7 +60,7 @@ internal static class LocalGameArtwork
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.IO.FileFormatException or COMException) { return false; }
     }
 
-    private static BitmapSource? DecodePoster(byte[] bytes, int decodeWidth = 320)
+    internal static BitmapSource? DecodePoster(byte[] bytes, int decodeWidth = 320)
     {
         if (bytes.Length < 32 || bytes.Length > 5 * 1024 * 1024) return null;
         try
