@@ -8,6 +8,7 @@ internal sealed record DesktopSideData(LibraryGenreStore Genres, LibraryScanStor
     SteamPosterLibrary Posters, LibraryDraftStore? DraftStore, IReadOnlyList<LibraryDraft> Drafts,
     ThemePreferenceStore ThemePreferences, bool IsLight, string? DraftError, PrivateCollectionPasswordStore PrivatePasswords)
 {
+    internal ShelfViewStore View { get; init; } = new(null);
     internal static Task<DesktopSideData> LoadAsync(string configPath, bool readOnly = false, IDesktopDocumentReader? reader = null) => Task.Run(() =>
     {
         var genres = new LibraryGenreStore(configPath, reader);
@@ -22,6 +23,6 @@ internal sealed record DesktopSideData(LibraryGenreStore Genres, LibraryScanStor
         { error = "上次未保存的修改未能读取，已忽略。"; }
         var theme = new ThemePreferenceStore(configPath, reader);
         var passwords = new PrivateCollectionPasswordStore(configPath, readOnly);
-        return new DesktopSideData(genres, scan, journal, posters, drafts, restored, theme, theme.ReadLight(), error, passwords);
+        return new DesktopSideData(genres, scan, journal, posters, drafts, restored, theme, theme.ReadLight(), error, passwords) { View = new ShelfViewStore(readOnly ? null : configPath) };
     });
 }

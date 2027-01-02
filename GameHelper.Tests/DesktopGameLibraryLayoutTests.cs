@@ -107,6 +107,7 @@ public sealed class DesktopGameLibraryLayoutTests
             ItemsSource = items,
             ItemTemplate = (DataTemplate)resources["CardTemplate"],
             ItemsPanel = (ItemsPanelTemplate)resources["CardsPanel"],
+            ItemContainerStyle = (Style)resources["CardItem"],
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
             Padding = new Thickness(0),
@@ -157,10 +158,8 @@ public sealed class DesktopGameLibraryLayoutTests
             new XElement(presentation + "BooleanToVisibilityConverter", new XAttribute(x + "Key", "BoolVisibility")),
             Keyed("Style", "RunningHalo"),
             Keyed("DataTemplate", "CardTemplate"),
-            Keyed("DataTemplate", "RowTemplate"),
             Keyed("ItemsPanelTemplate", "CardsPanel"),
-            document.Descendants().First(element => element.Name.LocalName == "Style"
-                && (string?)element.Attribute("TargetType") == "ListBoxItem")
+            Keyed("Style", "CardItem")
         };
         const string localNamespace = "clr-namespace:GameHelper.Desktop";
         const string localAssemblyNamespace = localNamespace + ";assembly=GameHelper.Desktop";

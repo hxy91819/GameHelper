@@ -166,7 +166,7 @@ public sealed class PlaytimeTrendChart : FrameworkElement
 public sealed class PlaytimeCalendar : FrameworkElement
 {
     public static readonly DependencyProperty DaysProperty = DependencyProperty.Register(nameof(Days), typeof(IReadOnlyList<DashboardDay>),
-        typeof(PlaytimeCalendar), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, OnDaysChanged));
+        typeof(PlaytimeCalendar), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender | FrameworkPropertyMetadataOptions.AffectsMeasure, OnDaysChanged));
     public IReadOnlyList<DashboardDay>? Days { get => (IReadOnlyList<DashboardDay>?)GetValue(DaysProperty); set => SetValue(DaysProperty, value); }
     public event EventHandler<DateOnly>? DaySelected;
     public static readonly DependencyProperty SelectedDateProperty = DependencyProperty.Register(nameof(SelectedDate), typeof(DateOnly?), typeof(PlaytimeCalendar),
@@ -182,8 +182,22 @@ public sealed class PlaytimeCalendar : FrameworkElement
 
     public PlaytimeCalendar()
     {
+        DataContextChanged += (_, args) =>
+        {
+            if (args.OldValue is StatisticsViewModel old) old.PropertyChanged -= OnMarksChanged;
+            if (args.NewValue is StatisticsViewModel model) model.PropertyChanged += OnMarksChanged;
+        };
         Unloaded += (_, _) => _tooltip.Hide();
         IsVisibleChanged += (_, _) => { if (!IsVisible) _tooltip.Hide(); };
+    }
+
+    private CalendarMark? MarkFor(int index) => (DataContext as StatisticsViewModel)?.CalendarMarks is { } marks && index < marks.Count ? marks[index] : null;
+    /// <summary>Seven rows at the current column pitch, so a wide page gets larger days instead of blank space.</summary>
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var columns = Math.Max(1, Math.Ceiling(((Days?.Count ?? 371) + Leading) / 7d));
+        var width = double.IsFinite(availableSize.Width) ? availableSize.Width : 34 + columns * 17;
+        return new(width, 25 + 7 * Math.Min(22, Math.Max(0, width - 34) / columns));
     }
 
     private static void OnDaysChanged(DependencyObject target, DependencyPropertyChangedEventArgs args)
@@ -193,7 +207,7 @@ public sealed class PlaytimeCalendar : FrameworkElement
         calendar._tooltip.Hide();
     }
 
-    private double Pitch => Math.Min(17, Math.Max(0, ActualWidth - 34) / Math.Max(1, Math.Ceiling(((Days?.Count ?? 0) + Leading) / 7d)));
+    private double Pitch => Math.Min(22, Math.Max(0, ActualWidth - 34) / Math.Max(1, Math.Ceiling(((Days?.Count ?? 0) + Leading) / 7d)));
     private int Leading => Days is { Count: > 0 } days ? ((int)days[0].Date.DayOfWeek + 6) % 7 : 0;
 
     protected override void OnRender(DrawingContext dc)
@@ -210,10 +224,24 @@ public sealed class PlaytimeCalendar : FrameworkElement
             var column = (index + Leading) / 7;
             var row = (index + Leading) % 7;
             if (row == 0 && day.Date.Month != lastMonth)
-            { StatisticsDrawing.Text(this, dc, day.Date.ToString("M月"), 30 + column * Pitch, 0, 10, StatisticsDrawing.Muted); lastMonth = day.Date.Month; }
-            var color = day.Sessions == 0 ? "CalendarZero" : day.Minutes < 30 ? "CalendarOne" : day.Minutes < 90 ? "CalendarTwo" : day.Minutes < 180 ? "CalendarThree" : "CalendarFour";
-            dc.DrawRoundedRectangle(StatisticsDrawing.Brush(color), day.Date == SelectedDate ? new Pen(StatisticsDrawing.Brush("CalendarFocus"), 2) : null,
-                new Rect(30 + column * Pitch, 23 + row * Pitch, Pitch - 4, Pitch - 4), 2, 2);
+            {
+                // A leading sliver of a month has no room for its own label beside the next one.
+                var sliver = lastMonth == -1 && index + 14 < days.Count && days[index + 14].Date.Month != day.Date.Month;
+                if (!sliver) StatisticsDrawing.Text(this, dc, day.Date.ToString("M月"), 30 + column * Pitch, 0, 10, StatisticsDrawing.Muted);
+                lastMonth = day.Date.Month;
+            }
+            var area = new Rect(30 + column * Pitch, 23 + row * Pitch, Pitch - 3, Pitch - 3);
+            dc.DrawRoundedRectangle(StatisticsDrawing.Brush("CalendarZero"), null, area, 2, 2);
+            if (day.Sessions > 0 && MarkFor(index) is { } mark)
+            {
+                dc.PushOpacity(mark.Opacity); dc.DrawRoundedRectangle(mark.Fill, null, area, 2, 2); dc.Pop();
+            }
+            else if (day.Sessions > 0)
+            {
+                // Opened for less than a minute: worth a trace, not a colour.
+                dc.PushOpacity(.45); dc.DrawRoundedRectangle(StatisticsDrawing.Brush("ChartQuiet"), null, area, 2, 2); dc.Pop();
+            }
+            if (day.Date == SelectedDate) dc.DrawRoundedRectangle(null, new Pen(StatisticsDrawing.Brush("CalendarFocus"), 2), area, 2, 2);
         }
         if (_hovered >= 0 && _hovered < days.Count)
             dc.DrawRoundedRectangle(null, new Pen(StatisticsDrawing.Brush("CalendarFocus"), 1.5),
@@ -236,7 +264,7 @@ public sealed class PlaytimeCalendar : FrameworkElement
         }
         SetHovered(index);
         var day = days[index];
-        _tooltip.Show(this, $"{day.Date:yyyy/MM/dd ddd}\n{(day.Sessions == 0 ? "无游玩记录" : $"{day.Sessions} 次 · {StatisticsViewModel.Duration(day.Minutes)}")}", position);
+        _tooltip.Show(this, $"{day.Date:yyyy/MM/dd ddd}\n{(day.Sessions == 0 ? "无游玩记录" : $"{day.Sessions} 次 · {StatisticsViewModel.Duration(day.Minutes)}")}{(MarkFor(index) is { Games.Length: > 0 } mark ? "\n" + mark.Games : "")}", position);
     }
 
     protected override void OnMouseLeave(MouseEventArgs e)
@@ -253,12 +281,51 @@ public sealed class PlaytimeCalendar : FrameworkElement
         _tooltip.Hide();
     }
 
+    private void OnMarksChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    { if (args.PropertyName == nameof(StatisticsViewModel.CalendarMarks)) InvalidateVisual(); }
+
     private void SetHovered(int index)
     {
         if (_hovered == index) return;
         _hovered = index;
         InvalidateVisual();
     }
+}
+
+/// <summary>Twenty-four hours of play with the busiest hour emphasised.</summary>
+public sealed class PlaytimeHours : FrameworkElement
+{
+    public static readonly DependencyProperty HoursProperty = DependencyProperty.Register(nameof(Hours), typeof(IReadOnlyList<long>), typeof(PlaytimeHours),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, (target, _) => ((PlaytimeHours)target)._tooltip.Hide()));
+    public IReadOnlyList<long>? Hours { get => (IReadOnlyList<long>?)GetValue(HoursProperty); set => SetValue(HoursProperty, value); }
+    private const double Axis = 24;
+    private readonly ChartTooltip _tooltip = new();
+    public PlaytimeHours()
+    {
+        Unloaded += (_, _) => _tooltip.Hide();
+        IsVisibleChanged += (_, _) => { if (!IsVisible) _tooltip.Hide(); };
+    }
+    protected override void OnRender(DrawingContext dc)
+    {
+        dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
+        if (Hours is not { Count: 24 } hours || ActualHeight < 50) return;
+        var plot = ActualHeight - Axis; var pitch = ActualWidth / 24; var most = Math.Max(1, hours.Max());
+        for (var hour = 0; hour < 24; hour++)
+        {
+            var height = Math.Max(hours[hour] > 0 ? 2 : 0, hours[hour] / (double)most * plot);
+            dc.DrawRoundedRectangle(StatisticsDrawing.Brush(hours[hour] == most ? "Accent" : "ChartQuiet"), null, new Rect(hour * pitch, plot - height, Math.Max(1, pitch - 3), height), 2, 2);
+            if (hour % 6 == 0) StatisticsDrawing.Text(this, dc, $"{hour} 点", hour * pitch, plot + 7, 11, StatisticsDrawing.Muted);
+        }
+        dc.DrawRectangle(StatisticsDrawing.Brush("Border"), null, new Rect(0, plot, ActualWidth, 1));
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var point = e.GetPosition(this); var hour = ActualWidth > 0 ? (int)(point.X / (ActualWidth / 24)) : -1;
+        if (Hours is not { Count: 24 } hours || hour is < 0 or > 23) { _tooltip.Hide(); return; }
+        _tooltip.Show(this, $"{hour} 点到 {hour + 1} 点\n{(hours[hour] == 0 ? "没有玩" : StatisticsViewModel.Duration(hours[hour]))}", point);
+    }
+    protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); _tooltip.Hide(); }
 }
 
 public sealed class PlaytimeShareRing : FrameworkElement

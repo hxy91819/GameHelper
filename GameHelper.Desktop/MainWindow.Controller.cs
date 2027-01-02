@@ -22,18 +22,18 @@ public partial class MainWindow
             if (action == ControllerAction.Back)
             {
                 if (SettingsPanel.Visibility == Visibility.Visible) SettingsPanel.Visibility = Visibility.Collapsed;
-                else if (_showStatistics || _showGlobalSettings) Navigate(false);
-                else SearchBox.Clear();
+                else if (!Browsing) Navigate(false);
+                else if (SearchBox.Text.Length > 0) SearchBox.Clear();
+                else LeavePrivateCollection();
                 continue;
             }
             if (_showStatistics || _showGlobalSettings || SettingsPanel.Visibility == Visibility.Visible) continue;
-            if (action == ControllerAction.Confirm) { _model.LaunchFromPoster(); break; }
+            if (action == ControllerAction.Confirm) { LaunchSelected(); break; }
             if (action == ControllerAction.Menu) { OnSettings(this, new RoutedEventArgs()); continue; }
+            if (action is ControllerAction.Up or ControllerAction.Down) { MoveVertically(action == ControllerAction.Down); continue; }
             var offset = action switch
             {
                 ControllerAction.Left => -1, ControllerAction.Right => 1,
-                ControllerAction.Up => _layout == "grid" ? -CardColumns : -1,
-                ControllerAction.Down => _layout == "grid" ? CardColumns : 1,
                 ControllerAction.PreviousPage => -CardColumns * 3,
                 ControllerAction.NextPage => CardColumns * 3, _ => 0
             };

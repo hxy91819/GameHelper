@@ -30,8 +30,7 @@ public partial class MainWindow : Window
             _model.ClearLibraryFilters();
             if (clearAll)
             {
-                SelectButton(new[] { AllType, HdrType, SpeedType }, "all");
-                SelectButton(new[] { InstalledGroup, MissingGroup, UnknownGroup, AllGroup }, "all");
+                _genre = null; _filter = "all"; ArrangeShelf();
             }
         }
     }
@@ -59,7 +58,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _refreshTimer;
     private bool _showStatistics;
     private bool _showGlobalSettings;
-    private string _layout = "grid";
+    private string _layout = "spine";
 
     // Poster geometry is fixed; a wider window gains columns instead of stretching cards.
     // Keep these values in sync with CardTemplate and CardsPanel in MainWindow.xaml.
@@ -71,20 +70,22 @@ public partial class MainWindow : Window
     public int CardColumns { get => (int)GetValue(CardColumnsProperty); set => SetValue(CardColumnsProperty, value); }
     public static readonly DependencyProperty CardPosterHeightProperty = DependencyProperty.Register(nameof(CardPosterHeight), typeof(double), typeof(MainWindow), new PropertyMetadata(CardHeight));
     public double CardPosterHeight { get => (double)GetValue(CardPosterHeightProperty); set => SetValue(CardPosterHeightProperty, value); }
-    public static readonly DependencyProperty HeroHeightProperty = DependencyProperty.Register(nameof(HeroHeight), typeof(double), typeof(MainWindow), new PropertyMetadata(243d));
-    public double HeroHeight { get => (double)GetValue(HeroHeightProperty); set => SetValue(HeroHeightProperty, value); }
-    public static readonly DependencyProperty SidebarWidthProperty = DependencyProperty.Register(nameof(SidebarWidth), typeof(GridLength), typeof(MainWindow), new PropertyMetadata(new GridLength(210)));
-    public GridLength SidebarWidth { get => (GridLength)GetValue(SidebarWidthProperty); set => SetValue(SidebarWidthProperty, value); }
-    public static readonly DependencyProperty DetailWidthProperty = DependencyProperty.Register(nameof(DetailWidth), typeof(GridLength), typeof(MainWindow), new PropertyMetadata(new GridLength(252)));
-    public GridLength DetailWidth { get => (GridLength)GetValue(DetailWidthProperty); set => SetValue(DetailWidthProperty, value); }
-    public static readonly DependencyProperty ContentInsetsProperty = DependencyProperty.Register(nameof(ContentInsets), typeof(Thickness), typeof(MainWindow), new PropertyMetadata(new Thickness(36, 32, 36, 32)));
+    public static readonly DependencyProperty DetailWidthProperty = DependencyProperty.Register(nameof(DetailWidth), typeof(double), typeof(MainWindow), new PropertyMetadata(340d));
+    public double DetailWidth { get => (double)GetValue(DetailWidthProperty); set => SetValue(DetailWidthProperty, value); }
+    public static readonly DependencyProperty ContentInsetsProperty = DependencyProperty.Register(nameof(ContentInsets), typeof(Thickness), typeof(MainWindow), new PropertyMetadata(new Thickness(26, 20, 26, 26)));
     public Thickness ContentInsets { get => (Thickness)GetValue(ContentInsetsProperty); set => SetValue(ContentInsetsProperty, value); }
-    public static readonly DependencyProperty SidebarInsetsProperty = DependencyProperty.Register(nameof(SidebarInsets), typeof(Thickness), typeof(MainWindow), new PropertyMetadata(new Thickness(20, 30, 20, 30)));
-    public Thickness SidebarInsets { get => (Thickness)GetValue(SidebarInsetsProperty); set => SetValue(SidebarInsetsProperty, value); }
-    public static readonly DependencyProperty BrandFontSizeProperty = DependencyProperty.Register(nameof(BrandFontSize), typeof(double), typeof(MainWindow), new PropertyMetadata(19d));
-    public double BrandFontSize { get => (double)GetValue(BrandFontSizeProperty); set => SetValue(BrandFontSizeProperty, value); }
-    public static readonly DependencyProperty SplitGapProperty = DependencyProperty.Register(nameof(SplitGap), typeof(GridLength), typeof(MainWindow), new PropertyMetadata(new GridLength(27)));
-    public GridLength SplitGap { get => (GridLength)GetValue(SplitGapProperty); set => SetValue(SplitGapProperty, value); }
+    public static readonly DependencyProperty SearchWidthProperty = DependencyProperty.Register(nameof(SearchWidth), typeof(double), typeof(MainWindow), new PropertyMetadata(260d));
+    public double SearchWidth { get => (double)GetValue(SearchWidthProperty); set => SetValue(SearchWidthProperty, value); }
+    public static readonly DependencyProperty ChipNameWidthProperty = DependencyProperty.Register(nameof(ChipNameWidth), typeof(double), typeof(MainWindow), new PropertyMetadata(220d));
+    public double ChipNameWidth { get => (double)GetValue(ChipNameWidthProperty); set => SetValue(ChipNameWidthProperty, value); }
+    public static readonly DependencyProperty WeekWidthProperty = DependencyProperty.Register(nameof(WeekWidth), typeof(GridLength), typeof(MainWindow), new PropertyMetadata(new GridLength(290)));
+    public GridLength WeekWidth { get => (GridLength)GetValue(WeekWidthProperty); set => SetValue(WeekWidthProperty, value); }
+    public static readonly DependencyProperty GenreColumnProperty = DependencyProperty.Register(nameof(GenreColumn), typeof(GridLength), typeof(MainWindow), new PropertyMetadata(new GridLength(150)));
+    public GridLength GenreColumn { get => (GridLength)GetValue(GenreColumnProperty); set => SetValue(GenreColumnProperty, value); }
+    public static readonly DependencyProperty TimeColumnProperty = DependencyProperty.Register(nameof(TimeColumn), typeof(GridLength), typeof(MainWindow), new PropertyMetadata(new GridLength(160)));
+    public GridLength TimeColumn { get => (GridLength)GetValue(TimeColumnProperty); set => SetValue(TimeColumnProperty, value); }
+    public static readonly DependencyProperty ListNameWidthProperty = DependencyProperty.Register(nameof(ListNameWidth), typeof(double), typeof(MainWindow), new PropertyMetadata(300d));
+    public double ListNameWidth { get => (double)GetValue(ListNameWidthProperty); set => SetValue(ListNameWidthProperty, value); }
     /// <summary>Number of fixed-width cards that fit on one wrapped row.</summary>
     /// <remarks>CardsPanel offsets the default ListBox template's 2 DIP side padding, so this matches the real wrapped row.</remarks>
     internal static int CardColumnsFor(double gameListWidth) =>
@@ -93,32 +94,19 @@ public partial class MainWindow : Window
     private void UpdateStudioGeometry()
     {
         var narrow = ActualWidth <= 1100;
-        if (GameList.ActualWidth > 0) CardColumns = CardColumnsFor(GameList.ActualWidth);
         CardPosterHeight = CardHeight;
-        HeroHeight = ActualWidth >= 1450 ? 295 : 243;
-        SidebarInsets = narrow ? new Thickness(13, 26, 13, 26) : new Thickness(20, 30, 20, 30);
-        BrandFontSize = narrow ? 16 : 19; SplitGap = new GridLength(narrow ? 20 : 27);
-        SidebarWidth = new GridLength(narrow ? 175 : 210); DetailWidth = new GridLength(narrow ? 220 : 252);
-        ContentInsets = narrow ? new Thickness(23, 26, 23, 26) : new Thickness(36, 32, 36, 32);
+        DetailWidth = Math.Clamp(ActualWidth * .27, 296, 360);
+        SearchWidth = narrow ? 180 : 260; ChipNameWidth = narrow ? 110 : 220;
+        if (GameList.ActualWidth <= 0) return;
+        var shelf = GameList.ActualWidth;
+        CardColumns = CardColumnsFor(shelf);
+        WeekWidth = new GridLength(shelf < 700 ? 230 : 290);
+        // The list gives up genres first, then the time bars, so names and switches always stay readable.
+        GenreColumn = new GridLength(shelf < 800 ? 0 : 150); TimeColumn = new GridLength(shelf < 680 ? 58 : 160);
+        ListNameWidth = Math.Max(90, shelf - 20 - 40 - GenreColumn.Value - TimeColumn.Value - 88 - 58 - 92 - 100);
     }
 
     private void OnGameListSizeChanged(object sender, SizeChangedEventArgs e) => UpdateStudioGeometry();
-
-    private void OnWorkspaceScrollChanged(object sender, ScrollChangedEventArgs e)
-    {
-        if (ReferenceEquals(e.OriginalSource, WorkspaceScroll)) UpdateStickyDetails();
-    }
-    private void OnStickyViewportChanged(object sender, SizeChangedEventArgs e) => UpdateStickyDetails();
-    private void UpdateStickyDetails()
-    {
-        if (StickyDetails is null || DetailHost is null || DetailOffset is null || WorkspaceScroll is null
-            || !DetailHost.IsVisible || WorkspaceScroll.ViewportHeight <= 0) return;
-        // Measure the unshifted anchor so repeated scroll/layout events cannot accumulate translation.
-        var anchorTop = DetailHost.TranslatePoint(new Point(), WorkspaceScroll).Y;
-        var top = Math.Max(16, anchorTop);
-        DetailOffset.Y = Math.Max(0, 16 - anchorTop);
-        StickyDetailFrame.MaxHeight = Math.Max(160, WorkspaceScroll.ViewportHeight - top - 16);
-    }
 
     public MainWindow(LibraryViewModel model)
     {
@@ -127,11 +115,13 @@ public partial class MainWindow : Window
         _launchHandoff = new MainWindowLaunchWindowHandoff(this, GameList);
         _model.LaunchWindowHandoff = _launchHandoff;
         SizeChanged += (_, _) => UpdateStudioGeometry();
-        Loaded += (_, _) => { UpdateStudioGeometry(); UpdateStickyDetails(); };
+        Loaded += (_, _) => { UpdateStudioGeometry(); };
         DataContext = model;
         model.PropertyChanged += OnSettingsSelectionChanged;
         UpdateThemeButton();
-        SetInstallationGroup(_model.InstallationGroup);
+        model.PropertyChanged += OnModelChanged;
+        _model.SetInstallationGroup("all");
+        SetLayout(View.Look); UpdateDetails();
         StatisticsPage.DataContext = model.Statistics;
         StatisticsPage.Connect(model.Library, model.ReportWithJournal);
         GlobalSettingsPage.Connect(model.Library);
@@ -150,10 +140,10 @@ public partial class MainWindow : Window
             try { await _model.FlushDraftsAsync(); closingAfterSave = true; Dispatcher.BeginInvoke(new Action(Close)); }
             catch (InvalidOperationException ex) { IsEnabled = true; _refreshTimer.Start(); MessageBox.Show(this, ex.Message, "草稿未保存"); }
         };
-        Closed += (_, _) => { _model.PropertyChanged -= OnSettingsSelectionChanged; _refreshTimer.Stop(); _refreshTimer.Tick -= OnTick; DisconnectControllerLifecycle(); _model.Dispose(); };
+        Closed += (_, _) => { _model.PropertyChanged -= OnSettingsSelectionChanged; _model.PropertyChanged -= OnModelChanged; _refreshTimer.Stop(); _refreshTimer.Tick -= OnTick; DisconnectControllerLifecycle(); _model.Dispose(); };
     }
 
-    private void UpdateThemeButton() => ThemeButton.Content = (Application.Current as App)?.Theme?.IsLight == true ? "深色主题" : "浅色主题";
+    private void UpdateThemeButton() => ThemeButton.ToolTip = (Application.Current as App)?.Theme?.IsLight == true ? "换成深色" : "换成浅色";
 
     private async void OnTheme(object sender, RoutedEventArgs e)
     {
@@ -164,38 +154,32 @@ public partial class MainWindow : Window
     }
 
     private async void OnTick(object? sender, EventArgs e) { if (_launchHandoff.Tracking || !_showStatistics) await _model.RefreshAsync(); }
-    private void Navigate(bool statistics)
+    private void Navigate(bool statistics) => ShowPage(statistics, false);
+    private void ShowPage(bool statistics, bool settings)
     {
-        _showGlobalSettings = false;
-        GlobalSettingsPage.Visibility = Visibility.Collapsed;
-        GlobalSettingsNav.Background = Brushes.Transparent;
-        _showStatistics = statistics;
-        Title = statistics ? "GameHelper · 游玩档案" : "GameHelper · 游戏库";
+        if (_showStatistics == statistics && _showGlobalSettings == settings) return;
+        _showStatistics = statistics; _showGlobalSettings = settings;
+        Title = statistics ? "GameHelper · 档案" : settings ? "GameHelper · 设置" : "GameHelper · 游戏库";
         StatisticsPage.Visibility = statistics ? Visibility.Visible : Visibility.Collapsed;
-        LibraryPage.Visibility = statistics ? Visibility.Collapsed : Visibility.Visible;
-        WorkspaceScroll.ScrollToTop();
-        if (!statistics) Dispatcher.BeginInvoke(new Action(UpdateStickyDetails), DispatcherPriority.Loaded);
-        if (statistics) LibraryNav.Background = Brushes.Transparent;
-        else LibraryNav.SetResourceReference(Control.BackgroundProperty, "NavigationSelected");
-        if (statistics) StatisticsNav.SetResourceReference(Control.BackgroundProperty, "NavigationSelected");
-        else StatisticsNav.Background = Brushes.Transparent;
-        ReloadButton.Content = statistics ? "刷新统计" : "重新载入";
-        ReloadButton.ToolTip = statistics ? "重新读取历史游玩记录" : "放弃未保存设置并重新载入";
+        GlobalSettingsPage.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
+        LibraryPage.Visibility = Browsing ? Visibility.Visible : Visibility.Collapsed;
+        SettingsBar.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
+        LibraryNav.Tag = Browsing ? "current" : null; StatisticsNav.Tag = statistics ? "current" : null; GlobalSettingsNav.Tag = settings ? "current" : null;
+        WorkspaceScroll.ScrollToTop(); UpdateDetails();
     }
-    private async void OnGlobalSettings(object sender, RoutedEventArgs e)
+    private async void OnGlobalSettings(object sender, RoutedEventArgs e) { LeavePrivateCollection(); ShowPage(false, true); await GlobalSettingsPage.EnsureLoadedAsync(); }
+    internal Task ShowSettingsForSnapshotAsync() { ShowPage(false, true); return GlobalSettingsPage.EnsureLoadedAsync(); }
+    private async void OnSaveSettings(object sender, RoutedEventArgs e) => await GlobalSettingsPage.SaveAsync();
+    private async void OnStatistics(object sender, RoutedEventArgs e) { LeavePrivateCollection(); Navigate(true); await _model.Statistics.EnsureLoadedAsync(); }
+    private async void OnLibrary(object sender, RoutedEventArgs e) { LeavePrivateCollection(); Navigate(false); await _model.RefreshAsync(); await _model.LoadWeeklyAsync(); }
+    /// <summary>Every main tab leads out of the private collection and locks it again.</summary>
+    private void LeavePrivateCollection() { if (_model.InAdultCollection) SelectGenre(null); }
+    private async void OnRefreshLibrary(object sender, RoutedEventArgs e)
     {
-        _showGlobalSettings = true; _showStatistics = false;
-        Title = "GameHelper · 全局设置";
-        LibraryPage.Visibility = Visibility.Collapsed; StatisticsPage.Visibility = Visibility.Collapsed;
-        GlobalSettingsPage.Visibility = Visibility.Visible;
-        LibraryNav.Background = Brushes.Transparent; StatisticsNav.Background = Brushes.Transparent;
-        GlobalSettingsNav.SetResourceReference(Control.BackgroundProperty, "NavigationSelected");
-        ReloadButton.Content = "重新载入设置"; ReloadButton.ToolTip = "放弃全局设置草稿并重新载入";
-        WorkspaceScroll.ScrollToTop(); await GlobalSettingsPage.EnsureLoadedAsync();
+        if (_showGlobalSettings) { await GlobalSettingsPage.LoadAsync(); return; }
+        if (_showStatistics) { await _model.Statistics.RefreshAsync(); return; }
+        await _model.RefreshAsync(); await _model.LoadWeeklyAsync();
     }
-    private async void OnStatistics(object sender, RoutedEventArgs e) { Navigate(true); await _model.Statistics.EnsureLoadedAsync(); }
-    private async void OnLibrary(object sender, RoutedEventArgs e) { _model.SetGenre(null); SetInstallationGroup("installed"); Navigate(false); await _model.RefreshAsync(); await _model.LoadWeeklyAsync(); }
-    private async void OnRefreshLibrary(object sender, RoutedEventArgs e) { if (_showGlobalSettings) { await GlobalSettingsPage.LoadAsync(); return; } await _model.RefreshAsync(); await _model.LoadWeeklyAsync(); }
     private string? _settingsGameKey;
     private void OnSettings(object sender, RoutedEventArgs e)
     { if (_model.Selected is not null) { _settingsGameKey = _model.Selected.DataKey; SettingsPanel.Visibility = Visibility.Visible; } }
@@ -205,50 +189,14 @@ public partial class MainWindow : Window
             SettingsPanel.Visibility = Visibility.Collapsed;
     }
     private void OnCloseSettings(object sender, RoutedEventArgs e) => SettingsPanel.Visibility = Visibility.Collapsed;
-    private void OnContinueDetails(object sender, RoutedEventArgs e)
-    {
-        if (_model.ContinueGame is not { } game) return;
-        _model.Search = string.Empty; _model.SetFilter("all"); SetInstallationGroup("installed"); _model.Selected = game;
-    }
-    private void ShowMenu(object sender, params (string Label, RoutedEventHandler Action)[] entries)
-    {
-        var menu = new ContextMenu { PlacementTarget = (UIElement)sender };
-        menu.SetResourceReference(BackgroundProperty, "Surface"); menu.SetResourceReference(ForegroundProperty, "TextPrimary");
-        foreach (var entry in entries) { var item = new MenuItem { Header = entry.Label }; item.Click += entry.Action; menu.Items.Add(item); }
-        menu.IsOpen = true;
-    }
-    private void OnAddMenu(object sender, RoutedEventArgs e) => ShowMenu(sender, [("添加程序…", OnAdd), .. ScanEntries(), ("扫描 Steam…", OnSteam)]);
-    private void OnManage(object sender, RoutedEventArgs e) => ShowMenu(sender, [("添加程序…", OnAdd), .. ScanEntries(), ("扫描 Steam…", OnSteam), ("按名称补全海报…", OnMatchMissingPosters), ("所选游戏设置…", OnSettings)]);
-    // Remembered roots rescan in one click; MenuItem treats "_" as an access-key marker, so escape it in paths.
-    private IEnumerable<(string Label, RoutedEventHandler Action)> ScanEntries() =>
-        [("扫描目录…", OnScanDirectory), .. _model.RecentScanDirectories.Select(directory =>
-            ("重新扫描 " + directory.Replace("_", "__"), (RoutedEventHandler)(async (_, _) => await ScanAsync(await _model.RescanDirectoryAsync(directory)))))];
-    private void OnFiltersMenu(object sender, RoutedEventArgs e) => ShowMenu(sender,
-        ("本地未找到", (_, _) => SetInstallationGroup("missing")), ("安装状态待确认", (_, _) => SetInstallationGroup("unknown")),
-        ("只看不支持手柄", (_, _) => _model.SetFilter("unsupported")), ("倍速游戏", (_, _) => _model.SetFilter("speed")), ("清除能力筛选", (_, _) => _model.SetFilter("all")));
-
-    private void OnContinue(object sender, RoutedEventArgs e)
-    {
-        if (_model.ContinueGame is not { } game) return;
-        _model.Search = string.Empty; _model.SetFilter("all");
-        SelectButton(new[] { AllType, HdrType, SpeedType }, "all");
-        SetInstallationGroup("installed"); _model.Selected = game;
-        GameList.ScrollIntoView(game);
-        if (_model.LaunchCommand.CanExecute(null)) _model.LaunchCommand.Execute(null);
-    }
-    private void OnPosterMouseDown(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ChangedButton == MouseButton.Left && e.ClickCount == 2) _model.LaunchFromPoster();
-    }
-    private void OnGenre(object sender, RoutedEventArgs e)
-    {
-        var genre = (string)((Button)sender).Tag;
-        if (genre == LibraryViewModel.AdultCollection && !_model.PrivateCollection.IsUnlocked
-            && !PrivateCollectionPasswordWindow.Enter(this, _model.PrivateCollection)) return;
-        Navigate(false);
-        _model.SetGenre(genre);
-        SetInstallationGroup("installed");
-    }
+    private void OnAddMenu(object sender, RoutedEventArgs e) => ShowMenu(sender, [new("选择游戏程序…", OnAdd), .. ScanEntries(), new("从 Steam 添加…", OnSteam)]);
+    private void OnManage(object sender, RoutedEventArgs e) => ShowMenu(sender, [new("刷新", OnRefreshLibrary),
+        new("重新载入（放弃未保存的修改）", OnReload, Enabled: _model.Ready), new("补全缺少的海报…", OnMatchMissingPosters, Enabled: _model.Ready),
+        new("私人收藏…", OpenPrivateCollection), new("私人收藏密码…", OnPrivatePassword)]);
+    // Remembered roots rescan in one click.
+    private IEnumerable<MenuEntry> ScanEntries() =>
+        [new("扫描游戏目录…", OnScanDirectory), .. _model.RecentScanDirectories.Select(directory =>
+            new MenuEntry("重新扫描 " + directory, async (_, _) => await ScanAsync(await _model.RescanDirectoryAsync(directory))))];
     private void OnPrivatePassword(object sender, RoutedEventArgs e) =>
         PrivateCollectionPasswordWindow.Manage(this, _model.PrivateCollection);
     private async void OnEditJournal(object sender, RoutedEventArgs e)
@@ -271,34 +219,6 @@ public partial class MainWindow : Window
         var dialog = new GenreEditorWindow(_model, game) { Owner = this };
         dialog.ShowDialog();
     }
-    private void OnFilter(object sender, RoutedEventArgs e)
-    {
-        var filter = (string)((Button)sender).Tag;
-        _model.SetFilter(filter);
-        SelectButton(new[] { AllType, HdrType, SpeedType }, filter);
-    }
-
-    private void SelectButton(IEnumerable<Button> buttons, string selected)
-    {
-        foreach (var button in buttons)
-            button.SetResourceReference(Control.BackgroundProperty, (string)button.Tag == selected ? "SelectedSurface" : "ControlSurface");
-    }
-    private void OnInstallationGroup(object sender, RoutedEventArgs e) => SetInstallationGroup((string)((Button)sender).Tag);
-    private void SetInstallationGroup(string group)
-    {
-        _model.SetInstallationGroup(group);
-        SelectButton(new[] { InstalledGroup, MissingGroup, UnknownGroup, AllGroup }, group);
-    }
-    private void OnToggleLayout(object sender, RoutedEventArgs e) => SetLayout(_layout == "grid" ? "list" : "grid");
-    private void OnLayout(object sender, RoutedEventArgs e) => SetLayout((string)((Button)sender).Tag);
-    private void SetLayout(string layout)
-    {
-        _layout = layout;
-        SelectButton(new[] { GridLayout, ListLayout }, layout);
-        GameList.ItemTemplate = (DataTemplate)Resources[layout == "grid" ? "CardTemplate" : "RowTemplate"];
-        GameList.ItemsPanel = (ItemsPanelTemplate)Resources[layout == "grid" ? "CardsPanel" : "RowsPanel"];
-    }
-
     private async void OnAdd(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog { Title = "选择用于识别游戏的 exe", Filter = "游戏程序|*.exe", CheckFileExists = true };
@@ -372,13 +292,22 @@ public partial class MainWindow : Window
 
     private void OnKeyboard(object sender, KeyEventArgs e)
     {
-        if (!_showGlobalSettings && Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
+        if (Keyboard.Modifiers == ModifierKeys.Control && (e.Key == Key.K || (e.Key == Key.F && !_showGlobalSettings)))
         {
-            if (_showStatistics) StatisticsPage.FocusSearch();
+            if (_showStatistics && e.Key == Key.F) StatisticsPage.FocusSearch();
             else { SearchBox.Focus(); SearchBox.SelectAll(); }
             e.Handled = true;
         }
-        else if (e.Key == Key.Escape && SearchBox.IsKeyboardFocused) SearchBox.Clear();
+        else if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            // Escape backs out one step at a time, innermost first.
+            if (SettingsPanel.Visibility == Visibility.Visible) SettingsPanel.Visibility = Visibility.Collapsed;
+            else if (SearchBox.IsKeyboardFocused && SearchBox.Text.Length > 0) SearchBox.Clear();
+            else if (!Browsing) Navigate(false);
+            else if (DetailCard.Visibility == Visibility.Visible) ShowDetails(false);
+            else return;
+            e.Handled = true;
+        }
     }
 
     /// <summary>Read-only rendering probe against an explicitly selected running host.</summary>

@@ -849,6 +849,49 @@ public sealed class DesktopLibraryViewModelTests
         return completion.Task.WaitAsync(TimeSpan.FromSeconds(15));
     }
 
+    [Fact]
+    public Task ShelfSwitchSavesAtOnceButNeverCommitsOtherUnsavedEdits() => OnDispatcher(async () =>
+    {
+        var backend = new Backend();
+        using var model = new LibraryViewModel(backend);
+        await model.RefreshAsync();
+        await model.SetOptionAsync(model.Selected!, "ds4", true);
+        Assert.Equal(1, backend.Saves);
+        Assert.NotNull(backend.Game.Launch?.Ds4WindowsPath);
+        model.Selected!.Name = "尚未保存的名称";
+        await model.SetOptionAsync(model.Selected!, "hdr", true);
+        Assert.Equal(1, backend.Saves);
+        Assert.True(model.Selected!.IsDirty);
+        Assert.False(backend.Game.HdrEnabled);
+    });
+
+    [Fact]
+    public Task MissingGameCannotLaunchUntilItIsLocatedAgain() => OnDispatcher(async () =>
+    {
+        var backend = new Backend { Installation = GameInstallationState.Missing };
+        using var model = new LibraryViewModel(backend);
+        model.SetInstallationGroup("all");
+        await model.RefreshAsync();
+        Assert.Equal("不在本机", model.Selected!.PresenceLabel);
+        Assert.False(model.LaunchCommand.CanExecute(null));
+        model.LaunchFromPoster();
+        Assert.Equal(0, backend.Launches);
+        backend.Installation = GameInstallationState.Installed;
+        await model.RelocateAsync(model.Selected!, @"C:\moved\a.exe");
+        Assert.Equal(@"C:\moved\a.exe", backend.Game.Executable);
+        Assert.Equal(string.Empty, model.Selected!.PresenceLabel);
+        Assert.True(model.LaunchCommand.CanExecute(null));
+    });
+
+    [Fact]
+    public void HistoryWithoutATimeZoneIsNotShiftedAgain()
+    {
+        var late = new DateTime(2026, 1, 1, 23, 30, 0, DateTimeKind.Unspecified);
+        Assert.Equal(late, PlayBarsTime.Local(late));
+        var utc = DateTime.SpecifyKind(late, DateTimeKind.Utc);
+        Assert.Equal(utc.ToLocalTime(), PlayBarsTime.Local(utc));
+    }
+
     private sealed class Backend : IGameLibrary
     {
         public GameConfig Game { get; private set; } = new() { DataKey = "a", DisplayName = "A", Executable = @"C:\a.exe" };

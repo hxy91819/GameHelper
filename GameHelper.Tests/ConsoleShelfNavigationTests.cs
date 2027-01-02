@@ -9,7 +9,7 @@ namespace GameHelper.Tests;
 public sealed class ConsoleShelfNavigationTests
 {
     [Theory]
-    [InlineData(1440, 5)]
+    [InlineData(1440, 6)]
     [InlineData(640, 2)]
     public Task PageMovesSelectionAndViewportByVisibleCards(double width, int pageSize) => OnSta(() =>
     {

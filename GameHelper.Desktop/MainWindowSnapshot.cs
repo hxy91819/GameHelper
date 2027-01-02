@@ -23,7 +23,7 @@ internal sealed class MainWindowSnapshot(MainWindow window, LibraryViewModel mod
             {
                 theme.Set(!originalLight, persist: false);
                 window.Width = width; window.Height = height;
-                navigate(false); setInstallationGroup("installed"); setLayout("grid");
+                navigate(false); setInstallationGroup("all"); setLayout("spine");
                 updateThemeButton();
                 await CaptureThemeAsync(Path.Combine(directory, originalLight ? "dark" : "light"));
             }
@@ -34,6 +34,10 @@ internal sealed class MainWindowSnapshot(MainWindow window, LibraryViewModel mod
             updateThemeButton();
         }
         Capture(Path.Combine(directory, "theme-restored.png"));
+        var console = new ConsoleModeWindow(null, model) { ShowActivated = false, ShowInTaskbar = false };
+        WindowSnapshot.PrepareOffscreen(console);
+        try { console.Show(); await Task.Delay(300); await console.CaptureAsync(directory); }
+        finally { console.Close(); }
     }
 
     private async Task CaptureThemeAsync(string directory)
@@ -56,7 +60,7 @@ internal sealed class MainWindowSnapshot(MainWindow window, LibraryViewModel mod
         Capture(Path.Combine(directory, "launch-options.png"));
         window.GameDetailsScroll.ScrollToHome(); window.SettingsPanel.Visibility = Visibility.Collapsed;
         setInstallationGroup("all");
-        foreach (var layout in new[] { "grid", "list" })
+        foreach (var layout in new[] { "spine", "grid", "list" })
         {
             setLayout(layout);
             window.UpdateLayout();
@@ -108,9 +112,11 @@ internal sealed class MainWindowSnapshot(MainWindow window, LibraryViewModel mod
         window.Width = window.MinWidth; window.Height = window.MinHeight;
         await Task.Delay(150);
         Capture(Path.Combine(directory, "statistics-small.png"));
+        await window.ShowSettingsForSnapshotAsync(); await Task.Delay(200);
+        window.Width = originalWidth; window.Height = originalHeight; await Task.Delay(150);
+        Capture(Path.Combine(directory, "settings.png"));
         navigate(false);
         await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
-        if (Math.Abs(window.DetailOffset.Y) > .5) throw new InvalidOperationException("返回游戏库后详情吸顶位置未重置。");
         Capture(Path.Combine(directory, "library-return.png"));
         await File.WriteAllTextAsync(Path.Combine(directory, "verification.txt"), $"PASS: connected to host; grid/list render; empty search; minimum window size; statistics/trend/calendar/tables render. Posters: {model.PosterCount}. No settings changed or games launched.");
     }
@@ -125,20 +131,11 @@ internal sealed class MainWindowSnapshot(MainWindow window, LibraryViewModel mod
         await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
         if (!wheel.Handled || window.WorkspaceScroll.VerticalOffset <= 0)
             throw new InvalidOperationException("内层控件上的滚轮未滚动整页。");
-        if (!showingStatistics())
-        {
-            var top = window.StickyDetails.TranslatePoint(new Point(), window.WorkspaceScroll).Y;
-            if (top < 15.5 || top + window.StickyDetails.ActualHeight > window.WorkspaceScroll.ViewportHeight - 15.5)
-                throw new InvalidOperationException("右侧详情未保持在可见视口内。");
-        }
         Capture(screenshot);
         if (!showingStatistics())
         {
             window.WorkspaceScroll.ScrollToBottom();
             await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
-            var top = window.StickyDetails.TranslatePoint(new Point(), window.WorkspaceScroll).Y;
-            if (top < 15.5 || top + window.StickyDetails.ActualHeight > window.WorkspaceScroll.ViewportHeight - 15.5)
-                throw new InvalidOperationException("海报列表底部的详情未保持可见。");
             Capture(Path.Combine(Path.GetDirectoryName(screenshot)!, "posters-bottom.png"));
         }
         window.WorkspaceScroll.ScrollToTop();

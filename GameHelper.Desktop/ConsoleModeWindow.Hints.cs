@@ -5,7 +5,7 @@ namespace GameHelper.Desktop;
 
 internal sealed partial class ConsoleModeWindow
 {
-    private readonly ControllerHintBar settingsButtonHint = new() { FontSize = 18 };
+    private readonly ControllerHintBar settingsButtonHint = new() { FontSize = 18, Margin = new System.Windows.Thickness(0, 6, -20, 0) };
     private readonly ControllerHintBar detailSettingsHint = new() { FontSize = 15, Foreground = ConsoleModeVisuals.Secondary };
     private ControllerHintBar? overlayHelp;
     private (ControllerKind Kind, ConsoleOverlay Overlay, bool Launch, bool Detail, bool Running, bool PasswordPending, double Size)? helpState;
@@ -23,9 +23,10 @@ internal sealed partial class ConsoleModeWindow
                     new("返回", Back), new(Selected?.IsRunning == true ? "系统菜单 / 结束游戏" : "系统菜单", Menu)]
                 : new ControllerHint[] { new("浏览", Horizontal), new("翻页", LeftTrigger, RightTrigger),
                     new(Selected?.IsRunning == true ? "回到游戏" : "启动", Confirm), new("详情", Up),
-                    new("游戏设置", Auxiliary), new("退出主机模式", Back), new("搜索", Search), new("页签", LeftShoulder, RightShoulder), new("系统菜单", Menu) };
+                    new("游戏设置", Auxiliary), new("退出主机模式", Back), new("搜索", Search), new("系统菜单", Menu) };
         help.Set(kind, hints);
         globalHelp.Set(kind, new ControllerHint("全局切换主机 / 桌面", ModeModifier, Menu) { Chord = true });
+        previousTabHint.Set(kind, new ControllerHint("", LeftShoulder)); nextTabHint.Set(kind, new ControllerHint("", RightShoulder));
         overlayHelp?.Set(kind, OverlayHints());
         settingsButtonHint.Set(kind, new ControllerHint("游戏设置", Auxiliary));
         detailSettingsHint.Set(kind, new ControllerHint("快速打开游戏设置", Auxiliary));

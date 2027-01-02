@@ -43,6 +43,8 @@ public sealed class StatisticsGameRow : ObservableState
     public string Time => StatisticsViewModel.Duration(Minutes);
     public string ShareLabel => Share.ToString("P0", CultureInfo.CurrentCulture);
     public double BarWidth => Math.Clamp(Share * 180, 2, 180);
+    private Brush _mark = Brushes.Gray;
+    public Brush Mark { get => _mark; internal set => Set(ref _mark, value); }
     public string LastLabel => LastPlayed.ToString("yy/MM/dd");
 }
 
@@ -118,13 +120,19 @@ public sealed class StatisticsViewModel : ObservableState, IDisposable
         WeekCommand = Command(() => SetRangeAsync(7), () => true);
         MonthCommand = Command(() => SetRangeAsync(30), () => true);
         QuarterCommand = Command(() => SetRangeAsync(90), () => true);
+        YearCommand = Command(() => SetRangeAsync(365), () => true);
         AllCommand = Command(() => SetRangeAsync(0), () => true);
         PreviousCommand = Command(() => PageAsync(-1), () => !IsBusy && _data.Offset > 0);
         NextCommand = Command(() => PageAsync(1), () => !IsBusy && _data.Offset + _data.PageSize < _data.RecentTotal);
         ClearGameCommand = Command(() => SelectGameAsync(null), () => !IsBusy && (_sessionKey is not null || _focusDate is not null));
     }
 
+    /// <summary>Current display name and poster colour for a history key; supplied by the library.</summary>
+    internal Func<string, string, (string Name, GamePalette Palette, bool Listed)>? Identify { get; init; }
+    private (string Name, GamePalette Palette) Identity(string key, string name) =>
+        Identify is { } identify && identify(key, name) is var found ? (found.Name, found.Palette) : (name, GamePalette.Fallback(key));
     public ICollectionView Games { get; }
+    public ICommand YearCommand { get; }
     public ICommand RefreshCommand { get; }
     public ICommand WeekCommand { get; }
     public ICommand MonthCommand { get; }
@@ -153,7 +161,7 @@ public sealed class StatisticsViewModel : ObservableState, IDisposable
     {
         var record = _journal.Read(row.DataKey);
         row.JournalSummary = JournalStatus.Describe(record.Status) + (record.CompletedOn is { } date ? $"\n{date:yyyy/MM/dd}" : string.Empty);
-        row.Note = record.Note.Length == 0 ? "还没有留下短评" : record.Note;
+        row.Note = record.Note;
     }
     public int Days => _days;
     public string TotalHours => (_data.Minutes / 60d).ToString("N1", CultureInfo.CurrentCulture);
@@ -165,9 +173,31 @@ public sealed class StatisticsViewModel : ObservableState, IDisposable
     public string Change => _days == 0 ? string.Empty : _data.PreviousMinutes == 0
         ? (_data.Minutes > 0 ? "前一周期没有记录" : "本期暂无游玩记录")
         : $"较前 {_days} 天 {(_data.Minutes >= _data.PreviousMinutes ? "↑" : "↓")} {Math.Abs(_data.Minutes / (double)_data.PreviousMinutes - 1):P0}";
-    public string TrendCaption => _days == 0 ? "最近 12 个月" : "每日时长 · 小时";
+    public string TrendCaption => _days is 0 or 365 ? "最近 12 个月" : "每天";
     public IReadOnlyList<DashboardBucket> Trend => _data.Trend;
     public IReadOnlyList<DashboardDay> Calendar => _data.Calendar;
+    /// <summary>Each day takes the colour of its longest-played game; longer days are more solid.</summary>
+    internal IReadOnlyList<CalendarMark?> CalendarMarks { get; private set; } = [];
+    private void RebuildMarks()
+    {
+        CalendarMarks = _data.Calendar.Select(day => day.Games.Count == 0 ? null : new CalendarMark(
+            Identity(day.Games[0].DataKey, day.Games[0].Name).Palette.Mark, Math.Min(1, .4 + day.Minutes / 300d),
+            string.Join("、", day.Games.Select(game => Identity(game.DataKey, game.Name).Name).Distinct()))).ToArray();
+        foreach (var row in _games) row.Mark = Identity(row.DataKey, row.Name).Palette.Mark;
+        Changed(nameof(CalendarMarks));
+    }
+    public IReadOnlyList<long> Hours => _data.HourMinutes;
+    public string HoursTitle => _data.Minutes == 0 || _data.HourMinutes.Count != 24 || _data.HourMinutes.Max() == 0 ? "什么时候玩"
+        : $"常在 {_data.HourMinutes.ToList().IndexOf(_data.HourMinutes.Max())} 点玩";
+    public string SummaryLead => !_loaded ? "正在读取游玩记录…" : _data.Sessions == 0 ? "这段时间还没有游玩记录。"
+        : _days switch { 0 => "有记录以来", 365 => "过去一年", _ => $"过去 {_days} 天" } + "，你在 ";
+    public bool HasSummary => _loaded && _data.Sessions > 0;
+    public string SummaryRest => !HasSummary ? "" : _data.Games.Count > 1 ? $"等 {_data.Games.Count} 款游戏里玩了 " : "里玩了 ";
+    public string SummaryUnit => HasSummary ? " 小时。" : "";
+    public string SummaryHours => !HasSummary ? "" : Math.Round(_data.Minutes / 60d).ToString("N0", CultureInfo.CurrentCulture);
+    public string SummaryFavourite => _data.Games.FirstOrDefault() is { } game ? $"《{Identity(game.DataKey, game.Name).Name}》" : string.Empty;
+    public string SummaryDetail => _data.Sessions == 0 ? string.Empty
+        : string.Join("  ·  ", new[] { $"{SessionCount} 次游玩", Average, $"最长一次 {Longest}", Change }.Where(part => part.Length > 0));
     public double CalendarWidth => 34 + Math.Ceiling((Calendar.Count + (Calendar.Count == 0 ? 0 : ((int)Calendar[0].Date.DayOfWeek + 6) % 7)) / 7d) * 17;
     public double RankingHeight => Math.Clamp(_data.Games.Count * 57 + 34, 120, 650);
     public string FavouriteShareLabel => $"占本期 {FavouriteShare:P1}";
@@ -224,6 +254,7 @@ public sealed class StatisticsViewModel : ObservableState, IDisposable
     {
         if (_disposed) return;
         foreach (var row in _games) row.Artwork = ArtworkFor(row.DataKey);
+        if (_loaded) RebuildMarks();
         foreach (var row in _recent) row.Artwork = ArtworkFor(row.DataKey);
         var favourite = ArtworkFor(_data.Games.FirstOrDefault()?.DataKey);
         if (ReferenceEquals(favourite, _favouriteArtwork)) return;
@@ -259,10 +290,12 @@ public sealed class StatisticsViewModel : ObservableState, IDisposable
             RefreshFilter();
             _favouriteArtwork = ArtworkFor(_data.Games.FirstOrDefault()?.DataKey);
             Status = PolicyNote;
+            RebuildMarks();
             foreach (var property in new[] { nameof(FocusClearLabel), nameof(RangeSummary), nameof(CalendarWidth), nameof(RankingHeight), nameof(FavouriteShareLabel), nameof(FavouriteBarWidth), nameof(HasHistory), nameof(TotalHours), nameof(SessionCount), nameof(ActiveDays), nameof(GamesPlayed), nameof(Average),
                 nameof(DateRange), nameof(Change), nameof(TrendCaption), nameof(Trend), nameof(Calendar), nameof(FavouriteName), nameof(FavouriteInitial),
                 nameof(FavouriteArtwork), nameof(HasFavourite), nameof(FavouriteTime), nameof(FavouriteShare), nameof(Longest), nameof(Recent), nameof(RecentTitle),
-                nameof(PageLabel), nameof(RankingCaption), nameof(FocusCaption), nameof(FocusHours), nameof(FocusActiveDays), nameof(FocusAverage), nameof(FocusSessions), nameof(FocusLongest), nameof(Weekdays), nameof(FocusDate) }) Changed(property);
+                nameof(PageLabel), nameof(RankingCaption), nameof(FocusCaption), nameof(FocusHours), nameof(FocusActiveDays), nameof(FocusAverage), nameof(FocusSessions), nameof(FocusLongest), nameof(Weekdays), nameof(FocusDate),
+                nameof(Hours), nameof(HoursTitle), nameof(SummaryLead), nameof(HasSummary), nameof(SummaryRest), nameof(SummaryHours), nameof(SummaryUnit), nameof(SummaryFavourite), nameof(SummaryDetail) }) Changed(property);
         }
         catch (OperationCanceledException) when (pending.IsCancellationRequested || _disposed) { }
         catch (Exception)
@@ -298,5 +331,8 @@ public sealed class StatisticsViewModel : ObservableState, IDisposable
         _lifetime.Cancel(); _lifetime.Dispose();
     }
 }
+
+/// <summary>Poster colour, solidity and game names for one calendar day.</summary>
+internal sealed record CalendarMark(Brush Fill, double Opacity, string Games);
 
 public sealed record WeekdayRow(string Day, string Time, double Width);

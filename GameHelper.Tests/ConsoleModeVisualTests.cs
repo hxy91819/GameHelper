@@ -58,31 +58,28 @@ public sealed class ConsoleModeVisualTests
         var second = (ListBoxItem)shelf.ItemContainerGenerator.ContainerFromIndex(1);
         Assert.Equal("🎮", Descendants<GamePosterTile>(first).Single().Label);
         Assert.Equal("未", Descendants<GamePosterTile>(second).Single().Label);
-        var selectedBackground = ((SolidColorBrush)((Border)first.Template.FindName("CardChrome", first)).Background).Color;
-        foreach (var label in Descendants<TextBlock>(first))
-            Assert.True(Contrast(((SolidColorBrush)label.Foreground).Color, selectedBackground) >= 4.5);
-        var labels = Descendants<TextBlock>(second).ToArray();
-        Assert.NotEmpty(labels);
-        foreach (var label in labels)
-            Assert.True(Contrast(((SolidColorBrush)label.Foreground).Color, Color.FromRgb(13, 23, 34)) >= 4.5,
-                $"{desktopTheme}: {label.Text} foreground {label.Foreground} is unreadable on console background");
-        Assert.True(first.ActualHeight < 500, $"Selected card stretched to {first.ActualHeight} instead of its poster and text height");
-        Assert.True(second.ActualHeight < 500, $"Unselected card stretched to {second.ActualHeight}");
-        Assert.True(first.ActualHeight > 240);
-        var lastLabel = Descendants<TextBlock>(first).Last();
-        var labelBottom = lastLabel.TranslatePoint(new Point(0, lastLabel.ActualHeight), actualViewport).Y;
-        Assert.True(labelBottom <= actualViewport.ActualHeight, $"Support text clipped: {labelBottom} > {actualViewport.ActualHeight}");
-        var poster = Descendants<GamePosterTile>(first).Single();
-        Assert.Equal(2d / 3d, poster.ActualWidth / poster.ActualHeight, 3);
-        Assert.True(first.ActualHeight <= viewportHeight - 8, $"Card {first.ActualHeight} clipped by {viewportHeight}px viewport");
-        Assert.Equal(244, first.ActualWidth, 1);
-        Assert.Contains(labels, label => label.Text == "Steam 未标注手柄支持" && ((SolidColorBrush)label.Foreground).Color != Colors.Salmon);
+        foreach (var (item, name) in new[] { (first, "🎮 Selected adventure"), (second, "未选中的冒险") })
+        {
+            // Without a cover the card itself has to say which game it is.
+            var title = Descendants<TextBlock>(item).Single(label => label.Text == name);
+            Assert.Equal(Visibility.Visible, title.Visibility);
+            Assert.True(Contrast(((SolidColorBrush)title.Foreground).Color, Color.FromRgb(42, 47, 52)) >= 4.5);
+            var poster = Descendants<GamePosterTile>(item).Single();
+            Assert.Equal(2d / 3d, poster.ActualWidth / poster.ActualHeight, 3);
+            var bounds = item.TransformToAncestor(actualViewport).TransformBounds(new Rect(item.RenderSize));
+            Assert.True(bounds.Bottom <= actualViewport.ActualHeight + 1, $"Card bottom {bounds.Bottom} clipped by {actualViewport.ActualHeight}");
+            // The selected card grows upwards by five percent and must stay inside the clipping viewport.
+            Assert.True(bounds.Top - item.ActualHeight * .05 >= -1, $"Enlarged card starts at {bounds.Top - item.ActualHeight * .05}");
+        }
+        Assert.Equal(ConsoleModeVisuals.Text.Color, ((SolidColorBrush)((Border)first.Template.FindName("CardChrome", first)).BorderBrush).Color);
+        Border Badge(ListBoxItem item) => (Border)VisualTreeHelper.GetParent(Descendants<TextBlock>(item).Single(label => label.Text == "不支持手柄"));
+        Assert.Equal(Visibility.Collapsed, Badge(second).Visibility);
         unselectedGame.SetController(new ControllerSupport("unlisted", Manual: false));
         surface.UpdateLayout();
-        Assert.Contains(labels, label => label.Text == "不支持手柄（手动）" && ((SolidColorBrush)label.Foreground).Color == Colors.Salmon);
+        Assert.Equal(Visibility.Visible, Badge(second).Visibility);
         // The console's local palette must not mutate the desktop's active palette.
         var desktopPalette = resources.MergedDictionaries[0];
-        Assert.Equal(desktopTheme == "Light" ? Color.FromRgb(32, 32, 32) : Color.FromRgb(239, 237, 244),
+        Assert.Equal(desktopTheme == "Light" ? Color.FromRgb(0x19, 0x1C, 0x1E) : Color.FromRgb(0xF0, 0xF1, 0xEF),
             ((SolidColorBrush)desktopPalette["TextPrimary"]).Color);
     });
 

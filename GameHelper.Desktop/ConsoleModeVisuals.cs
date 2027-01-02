@@ -7,13 +7,16 @@ namespace GameHelper.Desktop;
 /// <summary>Console-only presentation tokens; styles are created per window/dispatcher.</summary>
 internal static class ConsoleModeVisuals
 {
-    internal static readonly SolidColorBrush Surface = Brush("#101116");
-    internal static readonly SolidColorBrush Panel = Brush("#191A22");
-    internal static readonly SolidColorBrush Raised = Brush("#222330");
-    internal static readonly SolidColorBrush Stroke = Brush("#3A3548");
-    internal static readonly SolidColorBrush Text = Brush("#F3F0F7");
-    internal static readonly SolidColorBrush Secondary = Brush("#B7B0C4");
-    internal static readonly SolidColorBrush Accent = Brush("#BCA3E5");
+    internal static readonly SolidColorBrush Surface = Brush("#0B0C0F");
+    internal static readonly SolidColorBrush Panel = Brush("#16181C");
+    internal static readonly SolidColorBrush Raised = Brush("#22252A");
+    internal static readonly SolidColorBrush Stroke = Brush("#3A3F46");
+    internal static readonly SolidColorBrush Text = Brush("#F6F7F5");
+    internal static readonly SolidColorBrush Secondary = Brush("#BEC3C6");
+    /// <summary>Focus and primary actions are plain white: the colour on screen belongs to the game.</summary>
+    internal static readonly SolidColorBrush Accent = Brush("#F6F7F5");
+    /// <summary>Secondary controls that sit directly on artwork.</summary>
+    internal static readonly SolidColorBrush Glass = Brush("#73282C32");
     internal static SolidColorBrush Brush(string hex)
     {
         var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));

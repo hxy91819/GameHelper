@@ -156,7 +156,6 @@ internal sealed partial class ConsoleModeWindow : Window, ILaunchWindowHandoff
         if (overlayKind == ConsoleOverlay.LaunchConfirm && PendingLaunchConfirmation is null)
             DismissLaunchConfirmation();
         launchOverlay.Visibility = launchState.ShowOverlay ? Visibility.Visible : Visibility.Collapsed;
-        shelf.Visibility = detail ? Visibility.Collapsed : Visibility.Visible;
         details.Visibility = detail ? Visibility.Visible : Visibility.Collapsed;
         if (Selected is { } posterGame) { detailPoster.Artwork = posterGame.CoverArtwork; detailPoster.Label = posterGame.Initial; }
         detailLaunchButton.Content = Selected?.IsRunning == true ? "回到游戏" : "启动游戏";
@@ -164,15 +163,31 @@ internal sealed partial class ConsoleModeWindow : Window, ILaunchWindowHandoff
         if (Selected is { } g)
         {
             detailTitle.Text = g.Name;
-            detailSummary.Text = $"{g.Playtime}  ·  {JournalStatus.Describe(model.ConsoleJournal(g.DataKey).Status)}\n{g.LastPlayedLabel}  ·  最近本局评分：{rating}";
+            detailSummary.Text = $"{g.PlaySummary}{(model.ConsoleJournal(g.DataKey).Status is { Length: > 0 } journal && journal != JournalStatus.NotStarted ? "  ·  " + JournalStatus.Describe(journal) : "")}\n最近本局评分：{rating}";
             detailController.Text = g.ConsoleControllerLabel == g.Controller.Description
                 ? g.ConsoleControllerLabel : $"{g.ConsoleControllerLabel}\n{g.Controller.Description}";
             detailSettings.Text = $"{g.Summary}  ·  DS4Windows {(g.UseDs4Windows ? "启用" : "关闭")}";
-            info.Text = g.IsRunning ? "游戏正在运行。可以返回游戏，或从系统菜单结束游戏。" : "启动时会应用已保存的游戏自动化设置。";
+            info.Text = g.IsRunning ? "游戏正在运行。可以返回游戏，或从系统菜单结束游戏。" : "";
         }
         status.Text = (CanRevealLaunch ? launchState.Message : null) ?? (interactionStatus.Length > 0 ? interactionStatus : !string.IsNullOrEmpty(model.ActionError) ? model.ActionError : settingsStatus.Length > 0 ? settingsStatus : model.Status);
         UpdatePresentation(); RenderActionOverlay(); UpdateHelp();
     }
+    /// <summary>Rendering probe: walks the read-only screens without launching, saving or confirming anything.</summary>
+    internal async Task CaptureAsync(string directory)
+    {
+        async Task Shot(string name, params ControllerAction[] actions)
+        {
+            foreach (var action in actions) Handle(action);
+            for (var wait = 0; wait < 40 && actionBusy; wait++) await Task.Delay(50);
+            await Task.Delay(450); WindowSnapshot.Save(this, System.IO.Path.Combine(directory, name + ".png"));
+        }
+        await Shot("console"); await Shot("console-browse", ControllerAction.Right, ControllerAction.Right);
+        await Shot("console-details", ControllerAction.Up); await Shot("console-settings", ControllerAction.Auxiliary);
+        await Shot("console-menu", ControllerAction.Back, ControllerAction.Back, ControllerAction.Menu);
+        await Shot("console-search", ControllerAction.Back, ControllerAction.SearchFinish);
+        Handle(ControllerAction.Back);
+    }
+
     private void Handle(ControllerAction action)
     {
         if (action == ControllerAction.ToggleConsoleMode)
@@ -270,7 +285,7 @@ internal sealed partial class ConsoleModeWindow : Window, ILaunchWindowHandoff
         }
         // ScrollViewer.ViewportWidth may be in logical item units; the presenter is always measured in DIPs.
         var width = Find<ScrollContentPresenter>(shelf)?.ActualWidth ?? shelf.ActualWidth;
-        var cardWidth = (shelf.ItemContainerGenerator.ContainerFromIndex(0) as FrameworkElement)?.ActualWidth ?? width;
+        var cardWidth = shelf.ItemContainerGenerator.ContainerFromIndex(0) is FrameworkElement card ? card.ActualWidth + card.Margin.Left + card.Margin.Right : width;
         if (Find<ScrollViewer>(shelf) is { } scroll) { if (next) scroll.PageRight(); else scroll.PageLeft(); }
         shelf.SelectedIndex = ConsoleInteractionPolicy.ShelfPage(shelf.SelectedIndex, shelf.Items.Count, width, cardWidth, next);
         if (shelf.SelectedItem is { } item) shelf.ScrollIntoView(item);

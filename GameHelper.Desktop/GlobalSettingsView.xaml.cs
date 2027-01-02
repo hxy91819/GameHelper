@@ -19,6 +19,9 @@ public partial class GlobalSettingsView : UserControl
         SyncMethods.ItemsSource = new[] { "git", "api" };
     }
     public void Connect(IGameLibrary library) => _library = library;
+    /// <summary>Outcome of the last action, shown next to the save button in the window's settings bar.</summary>
+    public static readonly DependencyProperty MessageProperty = DependencyProperty.Register(nameof(Message), typeof(string), typeof(GlobalSettingsView), new PropertyMetadata(string.Empty));
+    public string? Message { get => (string?)GetValue(MessageProperty); set => SetValue(MessageProperty, value); }
     public Task EnsureLoadedAsync() => Draft is null ? LoadAsync() : Task.CompletedTask;
     private async Task<GameLibraryResponse> SendAsync(GameLibraryOperation operation, UpdateAppSettingsRequest? settings = null)
     {
@@ -31,14 +34,14 @@ public partial class GlobalSettingsView : UserControl
         if (_busy || _library is null) return;
         _busy = true; Form.IsEnabled = false;
         try { await action(); }
-        catch (Exception ex) { Result.Text = ex.Message; }
+        catch (Exception ex) { Message = ex.Message; }
         finally { _busy = false; Form.IsEnabled = Draft is not null; }
     }
     public Task LoadAsync() => RunAsync(async () =>
     {
         var response = await SendAsync(GameLibraryOperation.GetSettings);
         Apply(response.Settings ?? throw new InvalidOperationException("运行时没有返回设置，请更新后重试。"));
-        Result.Text = "已载入全局设置。";
+        Message = "已载入全局设置。";
         await ShowSyncAsync(GameLibraryOperation.SyncStatus);
     });
     private void Apply(AppSettingsSnapshot settings)
@@ -56,20 +59,19 @@ public partial class GlobalSettingsView : UserControl
             if (HasInvalidInput(VisualTreeHelper.GetChild(parent, i))) return true;
         return false;
     }
-    private async void OnSave(object sender, RoutedEventArgs e)
+    internal async Task SaveAsync()
     {
         if (Draft is null) return;
-        if (HasInvalidInput(Form)) { Result.Text = "请修正无效的数字输入后保存。"; return; }
+        if (HasInvalidInput(Form)) { Message = "请修正无效的数字输入后保存。"; return; }
         await RunAsync(async () =>
         {
             var request = Draft.ToRequest(); request.SyncSettings!.Token = string.IsNullOrEmpty(Token.Password) ? null : Token.Password;
             request.Report = Draft.BuildReportSettings(ReportApiKey.Password);
             var response = await SendAsync(GameLibraryOperation.UpdateSettings, request);
             var settings = response.Settings!; Apply(settings);
-            Result.Text = "全局设置已保存。" + (settings.RestartRequired.Count > 0 ? "监控方式等启动项需重启后台后生效。" : "") + settings.ApplyWarning;
+            Message = "全局设置已保存。" + (settings.RestartRequired.Count > 0 ? "监控方式等启动项需重启后台后生效。" : "") + settings.ApplyWarning;
         });
     }
-    private async void OnReload(object sender, RoutedEventArgs e) => await LoadAsync();
     private void OnChooseCe(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog { Title = "选择 Cheat Engine", Filter = "程序|*.exe", CheckFileExists = true };
@@ -84,9 +86,9 @@ public partial class GlobalSettingsView : UserControl
             var dialog = new DdcRecordingWindow(_library, Draft.RequireMonitorDevice()) { Owner = Window.GetWindow(this) };
             if (dialog.ShowDialog() != true) return;
             Draft.BindMonitorRecipes(dialog.GamePresets, dialog.ComfortPresets, replace: true);
-            UpdateRecipeSummary(); Result.Text = "已将录制配方绑定到所选设备的草稿，点击保存后生效。";
+            UpdateRecipeSummary(); Message = "已将录制配方绑定到所选设备的草稿，点击保存后生效。";
         }
-        catch (InvalidOperationException ex) { Result.Text = ex.Message; }
+        catch (InvalidOperationException ex) { Message = ex.Message; }
     }
     private void OnBindLegacy(object sender, RoutedEventArgs e)
     {
@@ -94,14 +96,14 @@ public partial class GlobalSettingsView : UserControl
         try
         {
             Draft.BindMonitorRecipes(Draft.MonitorMode.GamePresets, Draft.MonitorMode.ComfortPresets, replace: false);
-            UpdateRecipeSummary(); Result.Text = "旧配方已绑定到所选设备的草稿，请确认设备与配方对应后保存。";
+            UpdateRecipeSummary(); Message = "旧配方已绑定到所选设备的草稿，请确认设备与配方对应后保存。";
         }
-        catch (InvalidOperationException ex) { Result.Text = ex.Message; }
+        catch (InvalidOperationException ex) { Message = ex.Message; }
     }
     private void OnRemoveMonitorProfile(object sender, RoutedEventArgs e)
     {
         if (Draft is null || sender is not FrameworkElement { DataContext: MonitorModeProfileChoice choice }) return;
-        Draft.RemoveMonitorProfile(choice.Profile); UpdateRecipeSummary(); Result.Text = "已从草稿解除此设备的预设绑定，保存后生效。";
+        Draft.RemoveMonitorProfile(choice.Profile); UpdateRecipeSummary(); Message = "已从草稿解除此设备的预设绑定，保存后生效。";
     }
     private async Task ShowSyncAsync(GameLibraryOperation operation)
     {
@@ -111,7 +113,7 @@ public partial class GlobalSettingsView : UserControl
             $"{state.Repo} · {(state.Enabled ? "同步已启用" : "同步未启用")}\n" +
             $"上次成功：{(state.LastSuccessUtc == default ? "尚未推送" : state.LastSuccessUtc.ToLocalTime().ToString("g"))}\n" +
             (state.ConfigError ?? state.LastError ?? (state.HasPendingData ? "有待推送数据。" : "当前没有待推送数据。"));
-        if (operation != GameLibraryOperation.SyncStatus) Result.Text = response.Message;
+        if (operation != GameLibraryOperation.SyncStatus) Message = response.Message;
     }
     private async void OnSyncStatus(object sender, RoutedEventArgs e) => await RunAsync(() => ShowSyncAsync(GameLibraryOperation.SyncStatus));
     private async void OnSyncValidate(object sender, RoutedEventArgs e) => await RunAsync(() => ShowSyncAsync(GameLibraryOperation.SyncValidate));

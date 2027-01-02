@@ -1,7 +1,7 @@
 <UserControl x:Class="GameHelper.Desktop.PlaytimeReportView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
- <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,16">
+ <Border Background="{DynamicResource Surface}" CornerRadius="10" Padding="20" Margin="0,0,0,16">
   <StackPanel>
-   <TextBlock Text="年度 / 季度报告" FontSize="18" FontWeight="SemiBold" />
+   <TextBlock Text="年度 / 季度报告" FontSize="16" FontWeight="SemiBold" />
    <TextBlock Text="程序统计 · 自然年与自然季度 · 仅在点击时发送汇总生成点评" Foreground="{DynamicResource Muted}" Margin="0,8,0,12" TextWrapping="Wrap" />
    <WrapPanel x:Name="Actions">
     <TextBlock Text="年份" VerticalAlignment="Center" Margin="0,0,8,8" />

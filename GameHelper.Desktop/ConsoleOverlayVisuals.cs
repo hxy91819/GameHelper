@@ -7,8 +7,8 @@ namespace GameHelper.Desktop;
 /// <summary>Offscreen-renderable console dialogs, independent of desktop theme and runtime commands.</summary>
 internal static class ConsoleOverlayVisuals
 {
-    internal static readonly SolidColorBrush Selected = ConsoleModeVisuals.Brush("#30273F");
-    private static readonly SolidColorBrush PrimaryText = ConsoleModeVisuals.Brush("#191320");
+    internal static readonly SolidColorBrush Selected = ConsoleModeVisuals.Brush("#2E333A");
+    private static readonly SolidColorBrush PrimaryText = ConsoleModeVisuals.Brush("#0B0C0F");
 
     internal static Border Surface(StackPanel content, string? hint = null, string? status = null)
         => SurfaceWithHints(content, string.IsNullOrWhiteSpace(hint) ? null : ConsoleModeVisuals.Label(hint, 16, ConsoleModeVisuals.Secondary), status);
@@ -39,10 +39,16 @@ internal static class ConsoleOverlayVisuals
         return frame;
     }
 
+    /// <summary>Menus slide over the right edge so the game they belong to stays in view; text entry keeps the wide centred frame.</summary>
+    internal static Border AsSheet(Border frame)
+    {
+        frame.MaxWidth = 600; frame.Width = 600; frame.HorizontalAlignment = HorizontalAlignment.Right; frame.VerticalAlignment = VerticalAlignment.Stretch;
+        frame.CornerRadius = new CornerRadius(0); frame.BorderThickness = new Thickness(1, 0, 0, 0); frame.Padding = new Thickness(36, 40, 36, 24);
+        return frame;
+    }
+
     internal static void Header(StackPanel panel, string title, string description)
     {
-        var eyebrow = ConsoleModeVisuals.Label("GAMEHELPER / 主机模式", 14, ConsoleModeVisuals.Accent);
-        eyebrow.Margin = new Thickness(0, 0, 0, 10); panel.Children.Add(eyebrow);
         var heading = ConsoleModeVisuals.Label(title, 32); heading.Margin = new Thickness(0, 0, 0, 8);
         panel.Children.Add(heading);
         var subtitle = ConsoleModeVisuals.Label(description, 18, ConsoleModeVisuals.Secondary);
@@ -73,7 +79,7 @@ internal static class ConsoleOverlayVisuals
         content.Children.Add(copy);
         if (value is not null)
         {
-            var pill = new Border { Background = emphasized ? ConsoleModeVisuals.Brush("#D9C8F4") : ConsoleModeVisuals.Surface,
+            var pill = new Border { Background = emphasized ? ConsoleModeVisuals.Brush("#DDE0DE") : ConsoleModeVisuals.Surface,
                 CornerRadius = new CornerRadius(7), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(18, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center, MaxWidth = 180, Child = ConsoleModeVisuals.Label(value, 19,
                     !enabled ? ConsoleModeVisuals.Secondary : emphasized ? PrimaryText : ConsoleModeVisuals.Accent) };

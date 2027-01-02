@@ -1,52 +1,54 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
- <SolidColorBrush x:Key="Page" Color="#FFFFFF" />
- <SolidColorBrush x:Key="Sidebar" Color="#F8F8F7" />
- <SolidColorBrush x:Key="Surface" Color="#FFFFFF" />
+ <SolidColorBrush x:Key="Page" Color="#E9EBEA" />
+ <SolidColorBrush x:Key="Sidebar" Color="#F8F9F8" />
+ <SolidColorBrush x:Key="Surface" Color="#F8F9F8" />
  <SolidColorBrush x:Key="Input" Color="#FFFFFF" />
- <SolidColorBrush x:Key="ControlSurface" Color="#FFFFFF" />
- <SolidColorBrush x:Key="Border" Color="#EAEAE8" />
- <SolidColorBrush x:Key="PanelBorder" Color="#EAEAE8" />
- <SolidColorBrush x:Key="StrongBorder" Color="#AAA1BA" />
- <SolidColorBrush x:Key="TextPrimary" Color="#202020" />
- <SolidColorBrush x:Key="Muted" Color="#6E706D" />
- <SolidColorBrush x:Key="Accent" Color="#80659E" />
+ <SolidColorBrush x:Key="ControlSurface" Color="#F8F9F8" />
+ <SolidColorBrush x:Key="Border" Color="#C6CCCB" />
+ <SolidColorBrush x:Key="PanelBorder" Color="#D3D8D7" />
+ <SolidColorBrush x:Key="StrongBorder" Color="#8B9496" />
+ <SolidColorBrush x:Key="TextPrimary" Color="#191C1E" />
+ <SolidColorBrush x:Key="Muted" Color="#545C60" />
+ <SolidColorBrush x:Key="Accent" Color="#6A4F98" />
  <SolidColorBrush x:Key="AccentText" Color="#FFFFFF" />
- <SolidColorBrush x:Key="SelectedSurface" Color="#F8F8F7" />
- <SolidColorBrush x:Key="NavigationSelected" Color="#FFFFFF" />
- <SolidColorBrush x:Key="Selection" Color="#F1EDF6" />
- <SolidColorBrush x:Key="Hover" Color="#F7F5FA" />
+ <SolidColorBrush x:Key="SelectedSurface" Color="#D5DAD9" />
+ <SolidColorBrush x:Key="NavigationSelected" Color="#DDE1E0" />
+ <SolidColorBrush x:Key="Selection" Color="#DDE1E0" />
+ <SolidColorBrush x:Key="Hover" Color="#F1F3F2" />
  <SolidColorBrush x:Key="Focus" Color="#8265AA" />
  <SolidColorBrush x:Key="FocusStrong" Color="#8265AA" />
- <SolidColorBrush x:Key="HoverBorder" Color="#B7A6CD" />
- <SolidColorBrush x:Key="ScrollThumb" Color="#888888" />
- <SolidColorBrush x:Key="TextSecondary" Color="#5F5A65" />
- <SolidColorBrush x:Key="Success" Color="#537D67" />
- <SolidColorBrush x:Key="Warning" Color="#926419" />
- <SolidColorBrush x:Key="Danger" Color="#F4E7E9" />
+ <SolidColorBrush x:Key="HoverBorder" Color="#8B9496" />
+ <SolidColorBrush x:Key="ScrollThumb" Color="#98A1A3" />
+ <SolidColorBrush x:Key="TextSecondary" Color="#3E4548" />
+ <SolidColorBrush x:Key="Success" Color="#1D6B40" />
+ <SolidColorBrush x:Key="Warning" Color="#7E530F" />
+ <SolidColorBrush x:Key="Danger" Color="#F0D9DC" />
  <SolidColorBrush x:Key="TooltipSurface" Color="#FFFFFF" />
- <SolidColorBrush x:Key="ChartGrid" Color="#EAE7EE" />
+ <SolidColorBrush x:Key="ChartGrid" Color="#D3D8D7" />
  <SolidColorBrush x:Key="ChartRecent" Color="#AA95C7" />
  <SolidColorBrush x:Key="ChartBarEnd" Color="#AA95C7" />
- <SolidColorBrush x:Key="CalendarZero" Color="#F8F8F7" />
+ <SolidColorBrush x:Key="CalendarZero" Color="#DDE1E0" />
  <SolidColorBrush x:Key="CalendarOne" Color="#DED4EC" />
  <SolidColorBrush x:Key="CalendarTwo" Color="#BEA9D5" />
  <SolidColorBrush x:Key="CalendarThree" Color="#9A7BB8" />
  <SolidColorBrush x:Key="CalendarFour" Color="#73528F" />
  <SolidColorBrush x:Key="CalendarFocus" Color="#443155" />
- <SolidColorBrush x:Key="RingTrack" Color="#E8E3EE" />
- <SolidColorBrush x:Key="TableHover" Color="#F1EDF7" />
- <SolidColorBrush x:Key="TableSelected" Color="#E8E1F0" />
- <SolidColorBrush x:Key="TableAlternate" Color="#FFFFFF" />
+ <SolidColorBrush x:Key="RingTrack" Color="#D3D8D7" />
+ <SolidColorBrush x:Key="TableHover" Color="#EEF0EF" />
+ <SolidColorBrush x:Key="TableSelected" Color="#DDE1E0" />
+ <SolidColorBrush x:Key="TableAlternate" Color="#F2F4F3" />
  <SolidColorBrush x:Key="MetricStart" Color="#D4E6D3" />
  <SolidColorBrush x:Key="MetricEnd" Color="#EBF3E6" />
  <SolidColorBrush x:Key="MetricLabel" Color="#706779" />
  <SolidColorBrush x:Key="PosterStart" Color="#DAE7D8" />
  <SolidColorBrush x:Key="PosterEnd" Color="#ECF3E6" />
- <SolidColorBrush x:Key="PosterTile" Color="#EAE6EF" />
- <SolidColorBrush x:Key="PosterLetter" Color="#826A9B" />
- <SolidColorBrush x:Key="PosterBorder" Color="#D4CCD9" />
- <SolidColorBrush x:Key="RowIcon" Color="#ECE8F2" />
+ <SolidColorBrush x:Key="PosterTile" Color="#D5DAD9" />
+ <SolidColorBrush x:Key="PosterLetter" Color="#545C60" />
+ <SolidColorBrush x:Key="PosterBorder" Color="#C6CCCB" />
+ <SolidColorBrush x:Key="RowIcon" Color="#DDE1E0" />
  <SolidColorBrush x:Key="MetricOther" Color="#80669E" />
+ <SolidColorBrush x:Key="ShelfBoard" Color="#BCC4C2" />
+ <SolidColorBrush x:Key="ChartQuiet" Color="#A3ACAE" />
  <Color x:Key="PosterGradientStart">#ECE6F3</Color>
  <Color x:Key="PosterGradientEnd">#F8F6FA</Color>
  <Color x:Key="SurfaceFade">#C0FAFAF9</Color>

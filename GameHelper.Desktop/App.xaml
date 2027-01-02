@@ -86,7 +86,7 @@
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
     <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" IsDirectionReversed="True">
      <Track.DecreaseRepeatButton><RepeatButton x:Name="DecreasePage" Opacity="0" Command="ScrollBar.PageUpCommand" /></Track.DecreaseRepeatButton>
-     <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="{DynamicResource ScrollThumb}" CornerRadius="4" Margin="2" /></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+     <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="{DynamicResource ScrollThumb}" CornerRadius="3.5" Margin="4,2" /></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
      <Track.IncreaseRepeatButton><RepeatButton x:Name="IncreasePage" Opacity="0" Command="ScrollBar.PageDownCommand" /></Track.IncreaseRepeatButton>
     </Track>
     <ControlTemplate.Triggers><Trigger Property="Orientation" Value="Horizontal"><Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" /><Setter TargetName="DecreasePage" Property="Command" Value="ScrollBar.PageLeftCommand" /><Setter TargetName="IncreasePage" Property="Command" Value="ScrollBar.PageRightCommand" /></Trigger></ControlTemplate.Triggers>

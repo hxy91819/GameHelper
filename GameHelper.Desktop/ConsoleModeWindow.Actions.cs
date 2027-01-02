@@ -15,6 +15,7 @@ internal sealed partial class ConsoleModeWindow
     private sealed record MenuRow(string Label, bool Enabled, Func<Task> Execute);
     private readonly Border actionOverlay = new() { Background = new SolidColorBrush(Color.FromArgb(235, 9, 10, 14)), Padding = new Thickness(24), Visibility = Visibility.Collapsed };
     private readonly Button stopButton = new() { Content = "结束游戏（需确认）", FontSize = 24, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0,15,0,0), Visibility = Visibility.Collapsed };
+    private static readonly SolidColorBrush SheetShade = ConsoleModeVisuals.Brush("#8C0B0C0F"), DialogShade = ConsoleModeVisuals.Brush("#E60B0C0F");
     private ConsoleOverlay overlayKind;
     private List<MenuRow> menuRows = [];
     private int menuIndex;
@@ -314,7 +315,11 @@ internal sealed partial class ConsoleModeWindow
         var panel = new StackPanel();
         overlayHelp = new ControllerHintBar { Foreground = ConsoleModeVisuals.Secondary };
         overlayHelp.Set(input.Kind, OverlayHints());
-        actionOverlay.Child = ConsoleOverlayVisuals.SurfaceWithHints(panel, overlayHelp, interactionStatus);
+        var surface = ConsoleOverlayVisuals.SurfaceWithHints(panel, overlayHelp, interactionStatus);
+        var sheet = overlayKind is ConsoleOverlay.Settings or ConsoleOverlay.SystemMenu;
+        actionOverlay.Padding = new Thickness(sheet ? 0 : 24);
+        actionOverlay.Background = sheet ? SheetShade : DialogShade;
+        actionOverlay.Child = sheet ? ConsoleOverlayVisuals.AsSheet(surface) : surface;
         Button Button(string label, bool enabled, bool selected, Action click, string? description = null, bool primary = false) =>
             ConsoleOverlayVisuals.Row(label, description, null, selected, enabled && !actionBusy, click, primary);
         if (overlayKind == ConsoleOverlay.Settings) RenderSettingsOverlay(panel);

@@ -5,6 +5,9 @@ using GameHelper.Core.Models;
 
 namespace GameHelper.Desktop;
 
+/// <summary>Shelf sections in display order; games that cannot start here always come last.</summary>
+internal enum ShelfSection { Recent, Resting, Completed, Unplayed, Away }
+
 public sealed class LibraryGameItem : ObservableState
 {
     private ControllerSupport _controller = new();
@@ -60,6 +63,7 @@ public sealed class LibraryGameItem : ObservableState
         LastPlayedAt = row.LastPlayedAt;
         _installation = row.Installation;
         DataKey = row.Config.DataKey;
+        _palette = GamePalette.Fallback(DataKey);
         Revision = row.Revision;
         _name = row.Config.DisplayName ?? DataKey;
         _executable = row.Config.Executable ?? string.Empty;
@@ -106,7 +110,7 @@ public sealed class LibraryGameItem : ObservableState
     public string LastPlayedLabel => LastPlayedAt is { } date ? $"最近游玩 {date.LocalDateTime:MM/dd HH:mm}" : "尚无已完成记录";
     public string Name { get => _name; set { if (Set(ref _name, value)) Edited(); } }
     public string Executable { get => _executable; set { if (Set(ref _executable, value)) Edited(); } }
-    public string Target { get => _target; set { if (Set(ref _target, value)) { Edited(); Changed(nameof(LaunchHint)); } } }
+    public string Target { get => _target; set { if (Set(ref _target, value)) { Edited(); ChangedLaunch(); } } }
     public string Arguments { get => _arguments; set { if (Set(ref _arguments, value)) Edited(); } }
     public string Directory { get => _directory; set { if (Set(ref _directory, value)) Edited(); } }
     public string Speed { get => _speed; set { if (Set(ref _speed, value)) { Edited(); Changed(nameof(SpeedSliderPosition)); } } }
@@ -160,8 +164,47 @@ public sealed class LibraryGameItem : ObservableState
     internal Guid? LaunchRequestId { get; private set; }
     internal int? LaunchProcessId { get; private set; }
     public bool IsRunning => IsRunningState(_state);
-    public string LaunchLabel => IsRunning ? "游戏运行中" : State == "启动中" ? "正在启动…" : "▷ 启动游戏";
-    public string LaunchHint => !IsRunning && string.IsNullOrWhiteSpace(Target) ? "请在设置与管理中配置启动入口" : string.Empty;
+    public string LaunchLabel => IsRunning ? "游戏运行中" : State == "启动中" ? "正在启动…" : IsAway ? "不在本机" : _minutes > 0 ? "▶  继续玩" : "▶  开始玩";
+    /// <summary>What the next launch will do, in order; or why it cannot start.</summary>
+    public string LaunchHint => IsRunning ? string.Empty
+        : IsAway ? "程序已不在原来的位置，游玩记录仍然保留。重新安装到原位置会自动恢复。"
+        : string.IsNullOrWhiteSpace(Target) ? "还没有记录这款游戏的位置。指定一次程序，以后就能从这里启动。"
+        : InstallationState == GameInstallationState.Unknown && InstallationDetail.Contains("未连接", StringComparison.Ordinal) ? InstallationDetail
+        : string.Join(" → ", new[] { Hdr ? "打开 HDR" : null, UseDs4Windows ? "启动 DS4Windows" : "关闭 DS4Windows", "打开游戏", UseSpeed ? $"变速到 {Speed}×" : null }.Where(step => step is not null));
+    /// <summary>The configured program is confirmed gone, so launching cannot work.</summary>
+    public bool IsAway => !IsRunning && InstallationState == GameInstallationState.Missing;
+    /// <summary>Short reason this game cannot be started here; empty when it can.</summary>
+    public string PresenceLabel => IsRunning ? string.Empty : IsAway ? "不在本机" : string.IsNullOrWhiteSpace(Target) ? "未记录位置" : string.Empty;
+    public bool CannotStart => PresenceLabel.Length > 0;
+    private void ChangedLaunch()
+    {
+        foreach (var name in new[] { nameof(LaunchLabel), nameof(LaunchHint), nameof(IsAway), nameof(PresenceLabel), nameof(CannotStart), nameof(CardBadge) }) Changed(name);
+    }
+    public string? RunningClock => IsRunning ? _runningElapsed ?? "正在计时" : null;
+    internal double Hours => _minutes / 60d;
+    internal long Minutes => _minutes;
+    internal double SpineWidth => GameSpine.WidthFor(_minutes);
+    public double ListBarWidth => Math.Clamp(_minutes / 60d * .9, _minutes > 0 ? 2 : 0, 90);
+    public string SpineTip => $"{Name}\n{(_minutes > 0 ? StatisticsViewModel.Duration(_minutes) : "还没玩过")}{(CannotStart ? "\n" + PresenceLabel : "")}";
+    private GamePalette _palette;
+    internal GamePalette Palette { get => _palette; private set { if (Set(ref _palette, value)) Changed(nameof(MarkBrush)); } }
+    public Brush MarkBrush => _palette.Mark;
+    /// <summary>Catalog order and shelf group are presentation state owned by the library view model.</summary>
+    internal int ShelfOrder { get; set; }
+    internal ShelfSection Section { get; set; }
+    public string SectionName => Section switch
+    {
+        ShelfSection.Recent => "最近", ShelfSection.Resting => "放了一阵", ShelfSection.Completed => "已通关",
+        ShelfSection.Unplayed => "还没开始", _ => "现在启动不了"
+    };
+    public string PlayedAgo(DateTimeOffset now)
+    {
+        if (LastPlayedAt is not { } date) return _minutes > 0 ? "日期未知" : "还没玩过";
+        var days = (now.LocalDateTime.Date - date.LocalDateTime.Date).Days;
+        return days <= 0 ? "今天" : days == 1 ? "昨天" : days < 7 ? $"{days} 天前" : days < 31 ? $"{days / 7} 周前" : days < 365 ? $"{days / 30} 个月前" : $"{date.LocalDateTime:yyyy/MM}";
+    }
+    public string LastPlayedAgo => PlayedAgo(DateTimeOffset.Now);
+    public string PlaySummary => _minutes > 0 ? $"一共 {StatisticsViewModel.Duration(_minutes)}，{LastPlayedAgo}玩过" : "还没玩过";
     internal static bool IsRunningState(string state) => state is "运行中" or "运行中·外部";
     /// <summary>状态徽章文本：运行中卡片附加本局实时计时的 mm:ss，其他状态原样。</summary>
     public string StateDisplay => IsRunning && _runningElapsed is not null ? $"{_state} · {_runningElapsed}" : _state;
@@ -174,7 +217,7 @@ public sealed class LibraryGameItem : ObservableState
     public ImageSource? CoverArtwork => ArtworkIsCover ? Artwork : null;
     public ImageSource? BannerArtwork => _bannerArtwork;
     public ImageSource? DetailArtwork => _detailArtwork;
-    public string CardBadge => IsRunning ? StateDisplay : Hdr ? "HDR" : InstallationState == GameInstallationState.Installed ? "已安装" : InstallationLabel;
+    public string CardBadge => IsRunning ? StateDisplay : CannotStart ? PresenceLabel : Hdr ? "HDR" : string.Empty;
     public string CardSummary => $"{_minutes / 60d:0.#} 小时";
     public string HoursValue => $"{_minutes / 60d:0.#}";
     public string TotalHours => $"{_minutes / 60d:0.#} 小时";
@@ -189,19 +232,19 @@ public sealed class LibraryGameItem : ObservableState
     private void Edited()
     {
         IsDirty = true;
-        Changed(nameof(Summary));
+        Changed(nameof(Summary)); Changed(nameof(LaunchHint)); Changed(nameof(SpineTip));
         Changed(nameof(Initial)); Changed(nameof(CardBadge));
     }
 
     public void RefreshRuntime(LibraryGame row)
     {
         if (_savedAdult != row.Config.Adult) { _savedAdult = row.Config.Adult; Changed(nameof(GenreLabel)); }
-        LastPlayedAt = row.LastPlayedAt; Changed(nameof(LastPlayedLabel)); Changed(nameof(LastPlayedShort)); Changed(nameof(CardBadge)); Changed(nameof(CardSummary)); Changed(nameof(TotalHours)); Changed(nameof(HoursValue));
+        LastPlayedAt = row.LastPlayedAt; Changed(nameof(LastPlayedLabel)); Changed(nameof(LastPlayedShort)); Changed(nameof(LastPlayedAgo)); Changed(nameof(PlaySummary)); Changed(nameof(CardBadge)); Changed(nameof(CardSummary)); Changed(nameof(TotalHours)); Changed(nameof(HoursValue));
         var startChanged = _runningStartedAt != row.RunningStartedAt;
         var stateChanged = _state != row.State;
         Processes = row.Processes ?? []; LaunchRequestId = row.LaunchRequestId; LaunchProcessId = row.LaunchProcessId;
         State = row.State;
-        if (stateChanged) { Changed(nameof(IsRunning)); Changed(nameof(LaunchLabel)); Changed(nameof(LaunchHint)); }
+        if (stateChanged) { Changed(nameof(IsRunning)); Changed(nameof(RunningClock)); ChangedLaunch(); }
         _runningStartedAt = row.RunningStartedAt;
         if (startChanged || !IsRunning) _runningElapsed = null;
         if (startChanged || stateChanged)
@@ -213,8 +256,10 @@ public sealed class LibraryGameItem : ObservableState
         {
             _installation = row.Installation;
             Changed(nameof(InstallationState)); Changed(nameof(InstallationLabel)); Changed(nameof(InstallationDetail));
+            ChangedLaunch(); Changed(nameof(SpineTip));
         }
-        if (_minutes != row.TotalMinutes) { _minutes = row.TotalMinutes; Changed(nameof(Playtime)); Changed(nameof(CardSummary)); Changed(nameof(TotalHours)); Changed(nameof(HoursValue)); }
+        if (_minutes != row.TotalMinutes) { _minutes = row.TotalMinutes; Changed(nameof(Playtime)); Changed(nameof(CardSummary)); Changed(nameof(TotalHours)); Changed(nameof(HoursValue));
+            Changed(nameof(SpineWidth)); Changed(nameof(SpineTip)); Changed(nameof(ListBarWidth)); Changed(nameof(PlaySummary)); Changed(nameof(LaunchLabel)); }
     }
 
     /// <summary>每秒推进运行中游戏的"本局已玩"计时（由 <see cref="LibraryViewModel"/> 的时钟驱动）。</summary>
@@ -238,7 +283,7 @@ public sealed class LibraryGameItem : ObservableState
         if (text != _runningElapsed)
         {
             _runningElapsed = text;
-            Changed(nameof(StateDisplay)); Changed(nameof(CardBadge));
+            Changed(nameof(RunningClock)); Changed(nameof(StateDisplay)); Changed(nameof(CardBadge));
             Changed(nameof(RunningSessionLine));
         }
     }
@@ -249,9 +294,11 @@ public sealed class LibraryGameItem : ObservableState
         try
         {
             var artwork = await posters.LoadAsync(DataKey, Executable, Target, cancellationToken, refresh);
+            var palette = artwork.IsCover ? await Task.Run(() => GamePalette.FromPoster(artwork.Image), cancellationToken) : null;
             if (cancellationToken.IsCancellationRequested || version != _artworkVersion) return;
             Artwork = artwork.Image;
             ArtworkIsCover = artwork.IsCover; Changed(nameof(CoverArtwork));
+            Palette = palette ?? GamePalette.Fallback(DataKey);
             PosterStatus = artwork.Description;
             var banners = await Task.WhenAll(posters.LoadBannerAsync(DataKey, Executable, Target, cancellationToken, refresh: refresh),
                 posters.LoadBannerAsync(DataKey, Executable, Target, cancellationToken, header: true, refresh: refresh));
@@ -261,6 +308,15 @@ public sealed class LibraryGameItem : ObservableState
         catch (OperationCanceledException) { }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Text.Json.JsonException)
         { if (version == _artworkVersion) PosterStatus = "海报暂不可用，可重新匹配后重试"; }
+    }
+
+    /// <summary>Keeps the visible poster while a saved revision reloads its artwork, so saving never flashes the cover away.</summary>
+    internal void CarryArtwork(LibraryGameItem previous)
+    {
+        _artwork = previous._artwork; _artworkIsCover = previous._artworkIsCover; _posterStatus = previous._posterStatus;
+        _bannerArtwork = previous._bannerArtwork; _detailArtwork = previous._detailArtwork; _palette = previous._palette;
+        _runningElapsed = _runningStartedAt == previous._runningStartedAt ? previous._runningElapsed : null;
+        if (_controller == new ControllerSupport()) _controller = previous._controller;
     }
 
     internal LibraryDraft ExportDraft() => new(_baseline, Name, Executable, Target, Arguments, Directory, Speed, Hdr, Enabled, UseSpeed, UseDs4Windows, Ds4WindowsPath, SpeedHotkeys, ActionEditor.Snapshot() ?? [], Adult, _monitorModeEnabled);

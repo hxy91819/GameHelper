@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using System.Windows.Media;
 using GameHelper.Core.Abstractions;
 using GameHelper.Core.Models;
+using GameHelper.Infrastructure.Processes;
 
 namespace GameHelper.Desktop;
 
@@ -38,12 +39,10 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
     internal PrivateCollectionPasswordStore PrivatePasswords { get; }
     /// <summary>Desktop unlock state; leaving the private collection locks it again.</summary>
     internal PrivateCollectionAccess PrivateCollection { get; }
+    internal ShelfViewStore View { get; }
     public ObservableCollection<GenreGroup> GenreGroups { get; } = [];
     public LibraryGameItem? ContinueGame => _genre is null ? Games.Cast<LibraryGameItem>().Where(game => game.InstallationState == GameInstallationState.Installed && (game.IsRunning || game.LastPlayedAt is not null)).OrderByDescending(game => game.IsRunning).ThenByDescending(game => game.LastPlayedAt).FirstOrDefault() : null;
     public bool HasContinueGame => ContinueGame is not null;
-    public IReadOnlyList<DashboardBucket> WeeklyTrend { get; private set; } = [];
-    private string _weeklyHours = "0.0";
-    public string WeeklyHours { get => _weeklyHours; private set => Set(ref _weeklyHours, value); }
     public string CatalogCount => _games.Count(game => !game.SavedAdult).ToString("00");
     public string CollectionTitle => _genre ?? "我的游戏";
     public string CollectionCaption => InAdultCollection ? "仅在此分类展示 · 返回普通游戏库后隐藏" : _genre is null ? "每一段冒险，都值得珍藏。" : "按游戏类型浏览 · 一款游戏可以属于多个类型";
@@ -70,6 +69,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
         _controllerConfig = configPath ?? metadataConfigPath;
         PrivatePasswords = sideData?.PrivatePasswords ?? new(configPath ?? metadataConfigPath);
         PrivateCollection = new(PrivatePasswords);
+        View = sideData?.View ?? new(null);
         _controllerStore = new(_controllerDatabase, timeProvider ?? TimeProvider.System);
         _controllerClient = new(GenreHttp, _controllerStore, timeProvider ?? TimeProvider.System);
         _genreStore = sideData?.Genres ?? new LibraryGenreStore(configPath ?? metadataConfigPath);
@@ -79,7 +79,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
         _timeProvider = timeProvider ?? TimeProvider.System;
         _journalStore = sideData?.Journal ?? new LibraryJournalStore(configPath ?? metadataConfigPath);
         _journalStore.Saved += OnJournalSaved;
-        Statistics = new StatisticsViewModel(library, FindArtwork, _journalStore, _timeProvider);
+        Statistics = new StatisticsViewModel(library, FindArtwork, _journalStore, _timeProvider) { Identify = Identify };
         _posters = posters ?? sideData?.Posters ?? new SteamPosterLibrary(configPath ?? metadataConfigPath, allowNetwork: configPath is not null);
         if (configPath is not null)
         {
@@ -89,7 +89,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
             { _status = "上次未保存的修改未能读取，已忽略。"; }
             if (sideData?.DraftError is { } draftError) _status = draftError;
         }
-        Games = CollectionViewSource.GetDefaultView(_games);
+        Games = (ListCollectionView)CollectionViewSource.GetDefaultView(_games);
         Games.Filter = Matches;
         RefreshCommand = Command(() => RefreshAsync(), () => !IsBusy);
         ReloadSelectedCommand = Command(() => RunAsync(ReloadSelectedAsync), () => Ready && Selected is not null);
@@ -109,7 +109,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
             handoff.Track(targetKey!, selected.Name, requestId);
             Apply(response);
             handoff.Minimize();
-        }), () => Ready && Selected is not null && !string.IsNullOrWhiteSpace(Selected.Target) && !Selected.IsRunning && Selected.State != "启动中");
+        }), () => Ready && Selected is not null && !string.IsNullOrWhiteSpace(Selected.Target) && !Selected.IsRunning && !Selected.IsAway && Selected.State != "启动中");
         // 秒级计时时钟只在 UI 线程泵下跳；测试线程可直接调 OnClockTick 驱动。
         _elapsedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _elapsedTimer.Tick += (_, _) => OnClockTick();
@@ -136,6 +136,154 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
     }
     internal JournalRecord ConsoleJournal(string key) => _journalStore.Read(key);
     public ICollectionView Games { get; }
+    private string _sort = "recent";
+    private bool _sections;
+    internal string ShelfSort => _sort;
+    /// <summary>Recent order is the catalog order; sections additionally split it by where each game is in the player's life.</summary>
+    internal void ArrangeShelf(string sort, bool sections)
+    {
+        _sort = sort; _sections = sections;
+        var view = (ListCollectionView)Games;
+        using (view.DeferRefresh())
+        {
+            view.CustomSort = sort == "recent" && !sections ? null : Comparer<object>.Create((a, b) => CompareShelf((LibraryGameItem)a, (LibraryGameItem)b));
+            view.GroupDescriptions!.Clear();
+            if (sections) view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(LibraryGameItem.SectionName)));
+        }
+        Filter();
+    }
+    private int CompareShelf(LibraryGameItem a, LibraryGameItem b)
+    {
+        var order = _sections ? a.Section.CompareTo(b.Section) : 0;
+        if (order == 0) order = _sort switch
+        { "time" => b.Minutes.CompareTo(a.Minutes), "name" => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase), _ => 0 };
+        return order != 0 ? order : a.ShelfOrder.CompareTo(b.ShelfOrder);
+    }
+    private ShelfSection SectionOf(LibraryGameItem game, DateTimeOffset? added)
+    {
+        if (game.IsRunning) return ShelfSection.Recent;
+        if (game.CannotStart) return ShelfSection.Away;
+        if (JournalStatus.IsCompleted(_journalStore.Read(game.DataKey).Status)) return ShelfSection.Completed;
+        var now = _timeProvider.GetUtcNow();
+        if (game.LastPlayedAt is null && game.Minutes == 0) return added > now.AddDays(-30) ? ShelfSection.Recent : ShelfSection.Unplayed;
+        return game.LastPlayedAt > now.AddDays(-75) ? ShelfSection.Recent : ShelfSection.Resting;
+    }
+    private readonly Dictionary<string, DateTimeOffset?> _added = new(StringComparer.OrdinalIgnoreCase);
+    private void ResortShelf()
+    {
+        var changed = false;
+        foreach (var game in _games)
+        {
+            var section = SectionOf(game, _added.GetValueOrDefault(game.DataKey));
+            changed |= section != game.Section; game.Section = section;
+        }
+        var expected = _games.Where(game => Matches(game));
+        if (((ListCollectionView)Games).CustomSort is not null) expected = expected.Order(Comparer<LibraryGameItem>.Create(CompareShelf));
+        if ((changed && _sections) || !Games.Cast<LibraryGameItem>().SequenceEqual(expected)) Games.Refresh();
+    }
+    /// <summary>A running ordinary game stays one click away on every page; a private one is shown only inside its collection.</summary>
+    public LibraryGameItem? RunningGame => _games.FirstOrDefault(game => game.IsRunning && (!game.SavedAdult || InAdultCollection));
+    public bool HasRunningGame => RunningGame is not null;
+    /// <summary>What to offer first, regardless of the current filter: the running game, else the last one that can still start.</summary>
+    public LibraryGameItem? FeaturedGame => InAdultCollection ? null : RunningGame
+        ?? _games.Where(game => !game.SavedAdult && !game.CannotStart && game.LastPlayedAt is not null).MaxBy(game => game.LastPlayedAt);
+    public bool HasFeaturedGame => FeaturedGame is not null;
+    internal LibraryGameItem? FindOrdinaryGame(string key) => _gameIndex.TryGetValue(key, out var game) && !game.SavedAdult ? game : null;
+    public string FeaturedCaption => RunningGame is not null ? "正在玩" : "接着玩";
+    private DashboardDay[] _weekSource = [];
+    internal IReadOnlyList<PlayDay> WeekDays { get; private set; } = [];
+    public string WeekTotal => WeekDays.Count == 0 ? "这七天" : $"这七天 {StatisticsViewModel.Duration(WeekDays.Sum(day => day.Minutes))}";
+    private void RebuildWeek()
+    {
+        WeekDays = _weekSource.Select(day => new PlayDay(day.Date, day.Minutes, day.Games.Select(game =>
+        {
+            var identity = Identify(game.DataKey, game.Name);
+            return new PlaySegment(identity.Listed ? game.DataKey : null, identity.Name, game.Minutes, identity.Palette.Mark);
+        }).ToList())).ToList();
+        Changed(nameof(WeekDays)); Changed(nameof(WeekTotal));
+    }
+    /// <summary>Name and colour for history rows; private games stay anonymous outside their own collection.</summary>
+    internal (string Name, GamePalette Palette, bool Listed) Identify(string key, string name) =>
+        !_gameIndex.TryGetValue(key, out var game) ? (name, GamePalette.Fallback(key), false)
+        : game.SavedAdult ? (AdultCollection, new GamePalette(.5, 0, 0), false) : (game.Name, game.Palette, true);
+
+    /// <summary>Recent finished sessions of the selected game, oldest first.</summary>
+    public IReadOnlyList<RatedSession> SelectedSessions { get; private set; } = [];
+    public bool HasSelectedSessions => SelectedSessions.Count > 0;
+    public string SelectedSessionsCaption => SelectedSessions.Count == 0 ? "" : SelectedSessions.Count >= 40 ? "最近 40 次" : $"玩了 {SelectedSessions.Count} 次";
+    public string SelectedSessionsEnd => SelectedSessions.Count == 0 ? "" : $"最近一次 {PlayBarsTime.Local(SelectedSessions[^1].End):yyyy/MM/dd}";
+    private string? _sessionsKey;
+    internal async Task LoadSelectedSessionsAsync()
+    {
+        var key = Selected?.DataKey;
+        if (key != _sessionsKey) { _sessionsKey = key; ShowSessions([]); }
+        if (key is null) return;
+        try
+        {
+            var response = await _library.ExecuteAsync(new() { Operation = GameLibraryOperation.SessionReviews, SessionReviews = new(key, null, 40) }, _lifetime.Token);
+            if (!_lifetime.IsCancellationRequested && Selected?.DataKey == key && response.Success && response.SessionReviews is { } page)
+                ShowSessions(page.Sessions.Where(session => session.Minutes > 0).Reverse().ToList());
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        // The chart is supplementary; legacy storage without session identities simply has none.
+        catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException) { }
+    }
+    private void ShowSessions(IReadOnlyList<RatedSession> sessions)
+    {
+        SelectedSessions = sessions;
+        foreach (var name in new[] { nameof(SelectedSessions), nameof(HasSelectedSessions), nameof(SelectedSessionsCaption), nameof(SelectedSessionsEnd) }) Changed(name);
+    }
+
+    public IReadOnlyList<JournalTag> SelectedTags => Selected is not { } game ? []
+        : JournalStatus.Tags.Select(tag => new JournalTag(tag, JournalStatus.Has(_journalStore.Read(game.DataKey).Status, tag))).ToArray();
+    public string SelectedNote => Selected is { } game && _journalStore.Read(game.DataKey) is { Note.Length: > 0 } record ? record.Note : "写一句给以后的自己…";
+    public string SelectedCompletion => Selected is { } game && _journalStore.Read(game.DataKey).CompletedOn is { } date ? $"{date:yyyy/MM/dd} 通关" : "";
+    internal async Task SetSelectedTagAsync(string tag, bool selected)
+    {
+        if (Selected is not { } game) return;
+        var editor = await LoadJournalAsync(game);
+        editor!.Toggle(tag, selected);
+        if (!await editor.SaveAsync()) { Status = editor.Error; JournalChanged(); }
+    }
+    private void JournalChanged()
+    {
+        foreach (var name in new[] { nameof(SelectedJournalSummary), nameof(SelectedTags), nameof(SelectedNote), nameof(SelectedCompletion) }) Changed(name);
+    }
+
+    /// <summary>A switch on the shelf or in the details applies at once, unless the game already has unsaved edits to keep together.</summary>
+    internal async Task SetOptionAsync(LibraryGameItem game, string option, bool value)
+    {
+        var standalone = !game.IsDirty;
+        switch (option)
+        {
+            case "hdr": game.Hdr = value; break;
+            case "ds4": game.UseDs4Windows = value; break;
+            case "speed": game.UseSpeed = value; break;
+            case "monitor": game.SwitchMonitorMode = value; break;
+            default: throw new ArgumentOutOfRangeException(nameof(option));
+        }
+        if (standalone && game.IsDirty && Ready) await RunAsync(() => SaveAsync(game, select: false));
+    }
+    /// <summary>Points a game at its program after a move or reinstall; a Steam entry keeps launching through Steam.</summary>
+    internal async Task RelocateAsync(LibraryGameItem game, string executable)
+    {
+        var standalone = !game.IsDirty;
+        game.Executable = executable;
+        if (!game.Target.StartsWith("steam:", StringComparison.OrdinalIgnoreCase)) game.Target = executable;
+        if (standalone && game.IsDirty && Ready) await RunAsync(() => SaveAsync(game, select: true));
+    }
+    internal Task FocusGameAsync(LibraryGameItem game) => GameActionAsync(game, GameLibraryOperation.FocusGame);
+    internal Task StopGameAsync(LibraryGameItem game) => GameActionAsync(game, GameLibraryOperation.StopGame);
+    private async Task GameActionAsync(LibraryGameItem game, GameLibraryOperation operation)
+    {
+        if (operation == GameLibraryOperation.FocusGame) WindowsForegroundPermission.AllowAnyProcess();
+        await RunAsync(async () =>
+        {
+            var response = await _library.ExecuteAsync(new() { Operation = operation, DataKey = game.DataKey, SessionId = game.Processes.FirstOrDefault()?.SessionId }, _lifetime.Token);
+            if (!response.Success) throw new InvalidOperationException(response.Error ?? "操作未完成，请重试。");
+        });
+        await RefreshAsync();
+    }
     public StatisticsViewModel Statistics { get; }
     public ICommand RefreshCommand { get; }
     public ICommand SaveCommand { get; }
@@ -160,7 +308,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
     public string InstallationSummary => $"本机 {_games.Count(game => game.SavedAdult == InAdultCollection && game.InstallationState == GameInstallationState.Installed)} · 未找到 {_games.Count(game => game.SavedAdult == InAdultCollection && game.InstallationState == GameInstallationState.Missing)} · 待确认 {_games.Count(game => game.SavedAdult == InAdultCollection && game.InstallationState == GameInstallationState.Unknown)}";
     public string InstallationGroup => _group;
     public string Search { get => _search; set { if (Set(ref _search, value)) Filter(); } }
-    public LibraryGameItem? Selected { get => _selected; set { if (Set(ref _selected, value)) { ActionError = string.Empty; Changed(nameof(SelectedJournalSummary)); Changed(nameof(HasSelection)); } RefreshCommands(); } }
+    public LibraryGameItem? Selected { get => _selected; set { if (Set(ref _selected, value)) { ActionError = string.Empty; JournalChanged(); Changed(nameof(HasSelection)); } RefreshCommands(); } }
     public bool HasSelection => Selected is not null;
     public bool IsCatalogEmpty => _games.Count == 0;
     public string EmptyTitle => IsCatalogEmpty ? "你的收藏，从这里开始" : !string.IsNullOrWhiteSpace(Search) ? "没有找到匹配的游戏" : "当前筛选下没有游戏";
@@ -181,7 +329,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
     private async Task<JournalEditorViewModel?> LoadJournalAsync(LibraryGameItem selected) =>
         await JournalEditorViewModel.LoadAsync(_journalStore, selected.DataKey, selected.Name, _timeProvider);
     internal JournalEditorViewModel? EditSelectedJournal() => Selected is null ? null : new(_journalStore, Selected.DataKey, Selected.Name, _timeProvider);
-    private void OnJournalSaved(object? sender, EventArgs e) => Changed(nameof(SelectedJournalSummary));
+    private void OnJournalSaved(object? sender, EventArgs e) { JournalChanged(); ResortShelf(); }
     internal static string JournalSummary(JournalRecord record) => JournalStatus.Describe(record.Status)
         + (record.CompletedOn is { } date ? $" · 通关 {date:yyyy/MM/dd}" : string.Empty)
         + (record.Note.Length > 0 ? "\n" + record.Note : "\n还没有留下短评");
@@ -206,7 +354,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
     {
         _genre = genre;
         if (!InAdultCollection) PrivateCollection.Lock();
-        Changed(nameof(InAdultCollection)); Changed(nameof(CollectionTitle)); Changed(nameof(CollectionCaption)); Changed(nameof(ContinueGame)); Changed(nameof(HasContinueGame)); Filter();
+        Changed(nameof(InAdultCollection)); Changed(nameof(CollectionTitle)); Changed(nameof(CollectionCaption)); Filter();
     }
     private static int GenreOrder(string genre) => genre switch
     { "动作" => 0, "冒险" => 1, "角色扮演" => 2, "策略" => 3, "模拟" => 4, "独立" => 5, "未分类" => int.MaxValue, _ => 6 };
@@ -289,13 +437,13 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
                 (id is { } cachedId ? _controllerStore.Read(cachedId)?.Value : null) ?? new ControllerSupport(), _lifetime.Token);
             var manual = await Task.Run(() => _controllerConfig is null ? null : _controllerStore.Manual(_controllerConfig, game.DataKey), _lifetime.Token);
             if (game.ControllerVersion != version || _lifetime.IsCancellationRequested) return;
-            game.SetController(initial with { Manual = manual }); if (_filter == "unsupported") Filter();
+            game.SetController(initial with { Manual = manual }); if (_filter is "unsupported" or "pad") Filter();
             var result = await Task.Run(async () =>
             {
                 var value = id is { } app ? await _controllerClient.GetAsync(app, _allowGenreNetwork, _lifetime.Token) : new ControllerSupport();
                 return value with { Manual = _controllerConfig is null ? null : _controllerStore.Manual(_controllerConfig, game.DataKey) };
             }, _lifetime.Token);
-            if (!_lifetime.IsCancellationRequested && game.ControllerVersion == version) { game.SetController(result); if (_filter == "unsupported") Filter(); }
+            if (!_lifetime.IsCancellationRequested && game.ControllerVersion == version) { game.SetController(result); if (_filter is "unsupported" or "pad") Filter(); }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or Microsoft.Data.Sqlite.SqliteException or UnauthorizedAccessException)
@@ -341,6 +489,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
                 || (_group == "missing" && game.InstallationState == GameInstallationState.Missing) || (_group == "unknown" && game.InstallationState == GameInstallationState.Unknown))
             && (_genre is null || InAdultCollection || (_genre == "未分类" ? game.Genres.Count == 0 : game.Genres.Contains(_genre, StringComparer.OrdinalIgnoreCase)))
             && (_filter != "unsupported" || game.Controller.Unsupported)
+            && (_filter != "pad" || (game.Controller.Manual ?? game.Controller.Status == "full"))
             && (_filter != "hdr" || game.Hdr) && (_filter != "speed" || game.UseSpeed)
             && (game.Name.Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase) || game.Executable.Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase));
     }
@@ -356,7 +505,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
 
     private void RefreshEmptyPresentation()
     {
-        foreach (var property in new[] { nameof(ContinueGame), nameof(HasContinueGame), nameof(IsCatalogEmpty), nameof(EmptyTitle), nameof(EmptyDescription), nameof(EmptyActionLabel) }) Changed(property);
+        foreach (var property in new[] { nameof(ContinueGame), nameof(HasContinueGame), nameof(RunningGame), nameof(HasRunningGame), nameof(FeaturedGame), nameof(HasFeaturedGame), nameof(FeaturedCaption), nameof(IsCatalogEmpty), nameof(EmptyTitle), nameof(EmptyDescription), nameof(EmptyActionLabel) }) Changed(property);
     }
 
     public async Task RefreshAsync(bool discardDrafts = false)
@@ -422,9 +571,9 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
         Apply(response, false, key);
     }
 
-    private async Task SaveSelectedAsync()
+    private Task SaveSelectedAsync() => Selected is { } selected ? SaveAsync(selected, select: true) : Task.CompletedTask;
+    private async Task SaveAsync(LibraryGameItem selected, bool select)
     {
-        if (Selected is not { } selected) return;
         var key = selected.DataKey;
         var revision = selected.Revision;
         var configuration = selected.ToConfig();
@@ -438,7 +587,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
         }, _lifetime.Token);
         if (!response.Success) throw new InvalidOperationException(response.Error);
         // Replace only the saved draft; other games may have unsaved changes.
-        Apply(response, false, key);
+        Apply(response, false, select ? key : null, key);
     }
 
     private async Task SendAsync(GameLibraryRequest request)
@@ -447,11 +596,12 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
         Apply(response);
     }
 
-    private void Apply(GameLibraryResponse response, bool discardDrafts = false, string? selectedKey = null)
+    private void Apply(GameLibraryResponse response, bool discardDrafts = false, string? selectedKey = null, string? replacedKey = null)
     {
         if (_lifetime.IsCancellationRequested) return;
         if (!response.Success) throw new InvalidOperationException(response.Error ?? "游戏库操作失败。");
         var key = selectedKey ?? Selected?.DataKey;
+        replacedKey ??= selectedKey;
         var old = _games.ToDictionary(game => game.DataKey, StringComparer.OrdinalIgnoreCase);
         var updated = new List<LibraryGameItem>();
         foreach (var row in response.Games.Select((game, index) => (Game: game, Index: index))
@@ -468,7 +618,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
                 item.PropertyChanged += OnItemChanged;
                 item.ArtworkLoading = item.LoadArtworkAsync(_posters, _lifetime.Token);
             }
-            else if (!discardDrafts && !string.Equals(selectedKey, row.Config.DataKey, StringComparison.OrdinalIgnoreCase) && old.TryGetValue(row.Config.DataKey, out var draft) && (draft.IsDirty || draft.Revision == row.Revision))
+            else if (!discardDrafts && !string.Equals(replacedKey, row.Config.DataKey, StringComparison.OrdinalIgnoreCase) && old.TryGetValue(row.Config.DataKey, out var draft) && (draft.IsDirty || draft.Revision == row.Revision))
             {
                 item = draft;
                 item.RefreshRuntime(row);
@@ -477,7 +627,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
             {
                 item = new LibraryGameItem(row);
                 if (old.TryGetValue(row.Config.DataKey, out var previous) && previous.GenreIdentity == (item.Executable, item.Target))
-                { item.SetGenres(previous.Genres); item.GenreIdentity = previous.GenreIdentity; }
+                { item.SetGenres(previous.Genres); item.GenreIdentity = previous.GenreIdentity; item.CarryArtwork(previous); }
                 item.PropertyChanged += OnItemChanged;
                 item.ArtworkLoading = item.LoadArtworkAsync(_posters, _lifetime.Token);
             }
@@ -485,6 +635,10 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
                 item.GenresLoading = LoadGenresAsync(item);
             else if (!ReferenceEquals(existing, item)) item.GenresLoading = CarryGenresAsync(existing, item);
             QueueControllerLoad(item);
+            _added[item.DataKey] = row.Config.AddedAt;
+            item.ShelfOrder = updated.Count;
+            // Existing items keep their old section here so ResortShelf can see that it changed.
+            if (!old.TryGetValue(item.DataKey, out var shelved) || !ReferenceEquals(shelved, item)) item.Section = SectionOf(item, row.Config.AddedAt);
             updated.Add(item);
         }
         for (var index = 0; index < updated.Count; index++)
@@ -496,7 +650,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
         while (_games.Count > updated.Count) _games.RemoveAt(_games.Count - 1);
         _gameIndex.Clear();
         foreach (var game in _games) _gameIndex[game.DataKey] = game;
-        if (!Games.Cast<LibraryGameItem>().SequenceEqual(_games.Where(item => Matches(item)))) Games.Refresh();
+        ResortShelf();
         RebuildGenres(); Changed(nameof(CatalogCount));
         Changed(nameof(ContinueGame)); Changed(nameof(HasContinueGame));
         Changed(nameof(Count)); Changed(nameof(InstallationSummary));
@@ -522,15 +676,9 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
             var response = await _library.ExecuteAsync(new GameLibraryRequest { Operation = GameLibraryOperation.Statistics,
                 Statistics = new(7, IncludeRecent: false) }, _lifetime.Token);
             if (!_lifetime.IsCancellationRequested && response.Success && response.Statistics is { } data)
-                {
-                    var monday = data.Today.AddDays(-(((int)data.Today.DayOfWeek + 6) % 7));
-                    WeeklyTrend = Enumerable.Range(0, 7).Select(index =>
-                    {
-                        var date = monday.AddDays(index);
-                        return new DashboardBucket(date.ToString("MM/dd"), date, date, data.Trend.FirstOrDefault(bucket => bucket.Start == date)?.Minutes ?? 0);
-                    }).ToList();
-                    WeeklyHours = (WeeklyTrend.Sum(bucket => bucket.Minutes) / 60d).ToString("0.0"); Changed(nameof(WeeklyTrend));
-                }
+            {
+                _weekSource = data.Calendar.TakeLast(7).ToArray(); RebuildWeek();
+            }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException) { }
@@ -689,6 +837,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
     {
         RefreshCommands();
         if (e.PropertyName == nameof(LibraryGameItem.Genres)) { RebuildGenres(); Filter(); }
+        if (e.PropertyName == nameof(LibraryGameItem.Palette)) { if (_weekSource.Length > 0) RebuildWeek(); Statistics.RefreshArtwork(); }
         if (e.PropertyName is nameof(LibraryGameItem.Artwork) or nameof(LibraryGameItem.ArtworkIsCover)) Statistics.RefreshArtwork();
         if (e.PropertyName is nameof(LibraryGameItem.Adult) or nameof(LibraryGameItem.Name) or nameof(LibraryGameItem.Executable) or nameof(LibraryGameItem.Target)
             or nameof(LibraryGameItem.Arguments) or nameof(LibraryGameItem.Directory) or nameof(LibraryGameItem.Speed)
