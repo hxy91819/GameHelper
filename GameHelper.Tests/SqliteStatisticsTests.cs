@@ -38,8 +38,13 @@ public sealed class SqliteStatisticsTests : IDisposable
         Assert.Null(snapshot.SourcePath);
         Assert.Equal(JsonSerializer.Serialize(old), JsonSerializer.Serialize(snapshot.Records));
         foreach (var days in new[] { 0, 7, 30, 90 })
-            Assert.Equal(LegacyFixtures.Read($"dashboard-{days}.expected.bin"),
-                JsonSerializer.SerializeToUtf8Bytes(PlaytimeDashboardBuilder.Build(snapshot.Records, [], new(days), _clock)));
+        {
+            var actual = JsonSerializer.SerializeToNode(PlaytimeDashboardBuilder.Build(snapshot.Records, [], new(days), _clock))!.AsObject();
+            // Additive since the fixtures were frozen; every original field must still match exactly.
+            Assert.True(actual.Remove("HourMinutes"));
+            foreach (var day in actual["Calendar"]!.AsArray()) Assert.True(day!.AsObject().Remove("Games"));
+            Assert.Equal(LegacyFixtures.Read($"dashboard-{days}.expected.bin"), JsonSerializer.SerializeToUtf8Bytes(actual));
+        }
         foreach (var year in new[] { 2024, 2025 })
             foreach (int? quarter in new int?[] { null, 1, 2, 3, 4 })
                 Assert.Equal(LegacyFixtures.Read($"report-{year}-{quarter?.ToString() ?? "year"}.expected.bin"),

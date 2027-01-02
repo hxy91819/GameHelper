@@ -8,7 +8,7 @@ public static class PlaytimeDashboardBuilder
     public static PlaytimeDashboard Build(IReadOnlyList<GamePlaytimeRecord> records, IEnumerable<GameConfig> configs,
         PlaytimeDashboardQuery query, TimeProvider? timeProvider = null)
     {
-        if (query.Days is not (0 or 7 or 30 or 90)) throw new ArgumentException("统计范围应为 7、30、90 天或全部。");
+        if (query.Days is not (0 or 7 or 30 or 90 or 365)) throw new ArgumentException("统计范围应为 7、30、90、365 天或全部。");
         var clock = timeProvider ?? TimeProvider.System;
         var now = clock.GetLocalNow().DateTime;
         var today = DateOnly.FromDateTime(now);
@@ -24,9 +24,15 @@ public static class PlaytimeDashboardBuilder
         var previous = query.Days == 0 ? 0 : history.Where(session => DateOnly.FromDateTime(session.End) >= previousStart
             && DateOnly.FromDateTime(session.End) < start).Sum(session => session.Minutes);
         var daily = history.GroupBy(session => DateOnly.FromDateTime(session.End))
-            .ToDictionary(group => group.Key, group => new DashboardDay(group.Key, group.Sum(session => session.Minutes), group.Count()));
+            .ToDictionary(group => group.Key, group => new DashboardDay(group.Key, group.Sum(session => session.Minutes), group.Count())
+            {
+                Games = group.GroupBy(session => session.DataKey, StringComparer.OrdinalIgnoreCase)
+                    .Select(game => new DashboardDayGame(game.Key, game.First().Name, game.Sum(session => session.Minutes)))
+                    .Where(game => game.Minutes > 0).OrderByDescending(game => game.Minutes)
+                    .ThenBy(game => game.Name, StringComparer.OrdinalIgnoreCase).Take(3).ToList()
+            });
         var chart = new List<DashboardBucket>();
-        if (query.Days == 0)
+        if (query.Days is 0 or 365)
         {
             var month = new DateOnly(today.Year, today.Month, 1).AddMonths(-11);
             for (var index = 0; index < 12; index++)
@@ -60,11 +66,27 @@ public static class PlaytimeDashboardBuilder
         var offset = recent.Count == 0 ? 0 : Math.Clamp(query.Offset, 0, ((recent.Count - 1) / pageSize) * pageSize);
         return new PlaytimeDashboard
         {
-            Rhythm = rhythm, Today = today, Start = start, Days = query.Days, Minutes = period.Sum(session => session.Minutes), PreviousMinutes = previous,
+            Rhythm = rhythm, HourMinutes = Hours(period), Today = today, Start = start, Days = query.Days, Minutes = period.Sum(session => session.Minutes), PreviousMinutes = previous,
             Sessions = period.Count, ActiveDays = period.Select(session => session.End.Date).Distinct().Count(), GamesPlayed = games.Count,
             LongestSessionMinutes = period.Select(session => session.Minutes).DefaultIfEmpty(0).Max(),
             Trend = chart, Calendar = calendar, Games = games.Take(1000).ToList(),
             Recent = recent.Skip(offset).Take(pageSize).ToList(), RecentTotal = recent.Count, Offset = offset, PageSize = pageSize
         };
+    }
+
+    /// <summary>Spreads persisted minutes forward from the session start; paused time cannot be located, so it is not guessed.</summary>
+    private static long[] Hours(IEnumerable<DashboardSession> sessions)
+    {
+        var hours = new long[24];
+        foreach (var session in sessions)
+        {
+            var at = session.Start;
+            for (var left = session.Minutes; left > 0;)
+            {
+                var step = Math.Min(left, 60 - at.Minute);
+                hours[at.Hour] += step; left -= step; at = at.AddMinutes(step);
+            }
+        }
+        return hours;
     }
 }

@@ -118,12 +118,9 @@ public sealed class LocalGameDiscovery(ISteamGameResolver steam, TimeProvider? t
     private static GameInstallation Assess(GameConfig game, IReadOnlyList<SteamInstalledGame> installed)
     {
         if (game.ExecutablePath is { } executable && Path.IsPathFullyQualified(executable))
-            return CheckFile(executable);
+            return AssessKnownProgram(game, executable, installed);
         var target = game.Launch?.Target;
-        var id = SteamArtworkIdentity.Parse(target);
-        if (id is null && target?.EndsWith(".url", StringComparison.OrdinalIgnoreCase) == true)
-            id = SteamArtworkIdentity.Resolve(game.Executable ?? string.Empty, target);
-        if (id is not null && installed.Any(item => item.AppId == id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) && File.Exists(item.ExecutablePath)))
+        if (IsInstalledSteamEntry(game, target, installed))
             return new(GameInstallationState.Installed, "Steam 安装清单和本地程序已确认");
         if (game.ExecutableName is { } name && installed.Any(item => string.Equals(Path.GetFileName(item.ExecutablePath), name, StringComparison.OrdinalIgnoreCase) && File.Exists(item.ExecutablePath)))
             return new(GameInstallationState.Installed, "本地 Steam 清单中存在对应程序");
@@ -131,10 +128,39 @@ public sealed class LocalGameDiscovery(ISteamGameResolver steam, TimeProvider? t
         return new(GameInstallationState.Unknown, "仅有程序名或平台入口，尚不能确认本地安装位置");
     }
 
+    /// <summary>A moved monitor program is still on this machine while its own launch entry can start it.</summary>
+    private static GameInstallation AssessKnownProgram(GameConfig game, string executable, IReadOnlyList<SteamInstalledGame> installed)
+    {
+        var program = CheckFile(executable);
+        if (program.State != GameInstallationState.Missing) return program;
+        var target = game.Launch?.Target;
+        if (IsInstalledSteamEntry(game, target, installed))
+            return new(GameInstallationState.Installed, "识别程序的位置已变化，Steam 仍显示已安装");
+        if (target is null || !Path.IsPathFullyQualified(target) || string.Equals(target, executable, StringComparison.OrdinalIgnoreCase)) return program;
+        if (CheckFile(target).State != GameInstallationState.Installed) return program;
+        // A shortcut can outlive the program it points to, so its presence alone proves nothing.
+        return target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            ? new(GameInstallationState.Installed, "识别程序的位置已变化，启动程序仍在本机")
+            : new(GameInstallationState.Unknown, "识别程序已不存在，快捷方式仍在，尚不能确认游戏是否可用");
+    }
+
+    private static bool IsInstalledSteamEntry(GameConfig game, string? target, IReadOnlyList<SteamInstalledGame> installed)
+    {
+        var id = SteamArtworkIdentity.Parse(target);
+        if (id is null && target?.EndsWith(".url", StringComparison.OrdinalIgnoreCase) == true)
+            id = SteamArtworkIdentity.Resolve(game.Executable ?? string.Empty, target);
+        if (id is null) return false;
+        var appId = id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return installed.Any(item => item.AppId == appId && File.Exists(item.ExecutablePath));
+    }
+
     private static GameInstallation CheckFile(string path)
     {
         try
         {
+            // An unplugged drive is not an uninstall; the game returns with the disk.
+            if (Path.GetPathRoot(path) is { Length: > 0 } root && !root.StartsWith(@"\\", StringComparison.Ordinal) && !Directory.Exists(root))
+                return new(GameInstallationState.Unknown, $"磁盘 {root.TrimEnd(Path.DirectorySeparatorChar)} 当前未连接，连接后会自动恢复");
             var attributes = File.GetAttributes(path);
             return (attributes & FileAttributes.Directory) == 0 ? new(GameInstallationState.Installed, "本地程序存在") : new(GameInstallationState.Unknown, "程序路径指向目录，请重新选择游戏程序");
         }

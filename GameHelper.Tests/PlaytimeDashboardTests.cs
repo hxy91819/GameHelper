@@ -133,8 +133,39 @@ public sealed class PlaytimeDashboardTests
     [Theory]
     [InlineData(-1)]
     [InlineData(14)]
-    [InlineData(365)]
+    [InlineData(366)]
     public void UnsupportedRanges_AreRejected(int days) => Assert.Throws<ArgumentException>(() => PlaytimeDashboardBuilder.Build([], [], new(days), Clock));
+
+    [Fact]
+    public void Year_CoversTheSamePeriodAsItsPreviousYearAndTrendsByMonth()
+    {
+        var data = PlaytimeDashboardBuilder.Build([Record("a", Session("a", Today.AddDays(-364), 30), Session("a", Today.AddDays(-365), 45), Session("a", Today, 15))], Configs, new(365), Clock);
+        Assert.Equal(45, data.Minutes);
+        Assert.Equal(45, data.PreviousMinutes);
+        Assert.InRange(data.Trend.Count, 12, 13);
+    }
+
+    [Fact]
+    public void Days_NameTheirLongestGamesFirstAndSplitNothingElse()
+    {
+        var records = new[] { ("a", 10), ("b", 90), ("c", 40), ("d", 5) }.Select(item => Record(item.Item1, Session(item.Item1, Today, item.Item2))).ToList();
+        var day = PlaytimeDashboardBuilder.Build(records, Configs, new(7), Clock).Calendar[^1];
+        Assert.Equal(145, day.Minutes);
+        Assert.Equal(["b", "c", "a"], day.Games.Select(game => game.DataKey));
+        Assert.Equal("游戏 A", day.Games[2].Name);
+    }
+
+    [Fact]
+    public void HourMinutes_SpreadsPersistedMinutesFromTheSessionStart()
+    {
+        var start = Today.Date.AddDays(-1).AddHours(22).AddMinutes(30);
+        // Ninety persisted minutes inside a longer wall-clock span: pauses are not guessed at.
+        var data = PlaytimeDashboardBuilder.Build([Record("a", new PlaySession("a", start, start.AddHours(5), TimeSpan.FromMinutes(90), 90))], Configs, new(7), Clock);
+        Assert.Equal(24, data.HourMinutes.Count);
+        Assert.Equal(90, data.HourMinutes.Sum());
+        Assert.Equal(30, data.HourMinutes[22]);
+        Assert.Equal(60, data.HourMinutes[23]);
+    }
 
     private sealed class FixedClock(DateTimeOffset now, TimeZoneInfo zone) : TimeProvider
     {

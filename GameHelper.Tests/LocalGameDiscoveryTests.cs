@@ -147,6 +147,30 @@ public sealed class LocalGameDiscoveryTests
         discovery.Assess([game]); steam.Verify(item => item.TryEnumerateInstalledGames(), Times.Exactly(2));
     }
 
+    [Fact]
+    public void Assess_DoesNotCallAMovedOrUnreachableGameUninstalled()
+    {
+        using var root = new Folder();
+        var gone = System.IO.Path.Combine(root.Path, "old", "game.exe");
+        var moved = root.File("new/game.exe");
+        var steam = new Mock<ISteamGameResolver>();
+        steam.Setup(item => item.TryEnumerateInstalledGames()).Returns([new() { AppId = "620", Name = "Game", ExecutablePath = moved }]);
+        var discovery = new LocalGameDiscovery(steam.Object, new Clock());
+        GameInstallationState State(string executable, string? target) => discovery.Assess(
+            [new GameConfig { DataKey = "a", Executable = executable, Launch = target is null ? null : new() { Target = target } }])["a"].State;
+
+        Assert.Equal(GameInstallationState.Missing, State(gone, null));
+        Assert.Equal(GameInstallationState.Missing, State(gone, gone));
+        Assert.Equal(GameInstallationState.Installed, State(gone, "steam://rungameid/620"));
+        Assert.Equal(GameInstallationState.Missing, State(gone, "steam://rungameid/999999"));
+        Assert.Equal(GameInstallationState.Installed, State(gone, moved));
+        Assert.Equal(GameInstallationState.Unknown, State(gone, root.File("game.lnk")));
+        Assert.Equal(GameInstallationState.Missing, State(gone, System.IO.Path.Combine(root.Path, "absent.lnk")));
+        var used = DriveInfo.GetDrives().Select(drive => drive.Name[0]).ToHashSet();
+        if (Enumerable.Range('D', 23).Select(letter => (char)letter).FirstOrDefault(letter => !used.Contains(letter)) is var free and not '\0')
+            Assert.Equal(GameInstallationState.Unknown, State($@"{free}:\Games\game.exe", null));
+    }
+
     private static LocalGameDiscovery Discovery()
     {
         var steam = new Mock<ISteamGameResolver>(); steam.Setup(item => item.TryEnumerateInstalledGames()).Returns([]);
