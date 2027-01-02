@@ -73,7 +73,8 @@ internal static class LocalGameArtwork
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.DecodePixelWidth = decodeWidth;
+            // Decoding above the source size adds no detail but multiplies memory across the whole library.
+            bitmap.DecodePixelWidth = Math.Min(decodeWidth, frame.PixelWidth);
             bitmap.StreamSource = stream;
             bitmap.EndInit();
             bitmap.Freeze();

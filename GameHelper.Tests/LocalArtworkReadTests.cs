@@ -15,6 +15,19 @@ public sealed class LocalArtworkReadTests
         Assert.Equal(LocalGameArtwork.MaximumImageBytes + offset, bytes.Length);
     }
 
+    [Theory]
+    [InlineData(460, 1280, 460)]
+    [InlineData(640, 320, 320)]
+    public void DecodingNeverEnlargesBeyondTheSource(int source, int requested, int expected)
+    {
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(
+            source, 215, 96, 96, System.Windows.Media.PixelFormats.Bgr32, null, new byte[source * 215 * 4], source * 4)));
+        using var bytes = new MemoryStream();
+        encoder.Save(bytes);
+        Assert.Equal(expected, LocalGameArtwork.DecodePoster(bytes.ToArray(), requested)!.PixelWidth);
+    }
+
     [Fact]
     public void NonSeekableOrGrowingInputStopsAfterLimitPlusOneByte()
     {
