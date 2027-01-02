@@ -7,6 +7,7 @@
 - [Architecture](./architecture/index.md): current repository design, module seams, dependency direction, and testing strategy.
 - [CLI Guide](./guides/cli.md): user-facing command-line usage.
 - [Game Speed](./guides/game-speed.md): per-game Cheat Engine speed configuration and safety boundary.
+- [模拟器游戏](./guides/emulator-games.md): 同一 exe 承载多款游戏时的副本配置、计时归属、本地封面与升级步骤。
 - [Startup and Background](./guides/startup.md): daily WPF/background entries, no-argument startup behaviour, and CLI launch boundaries.
 - [Break Reminder](./guides/break-reminder.md): foreground gaming time, continuous breaks, and system notifications.
 - [Console Mode Windows Acceptance](./guides/console-mode-windows-acceptance.md): on-machine handoff for controller input and full-screen console mode.
