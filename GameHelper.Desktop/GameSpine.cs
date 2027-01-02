@@ -65,11 +65,13 @@ public sealed class GameSpine : FrameworkElement
         var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         dc.DrawRectangle(Brushes.Transparent, null, bounds);
         var away = game.PresenceLabel.Length > 0;
+        // Only a game with neither program nor cover is an empty slot; a known cover is always worth showing.
+        var empty = away && game.CoverArtwork is null;
         dc.PushClip(clip);
-        if (IsOpen) DrawCover(dc, game, bounds, away, dpi);
-        else DrawSpine(dc, game, bounds, away, dpi);
+        if (IsOpen) DrawCover(dc, game, bounds, away, empty, dpi);
+        else DrawSpine(dc, game, bounds, away, empty, dpi);
         dc.Pop();
-        if (away)
+        if (empty)
             dc.DrawRoundedRectangle(null, new Pen(StatisticsDrawing.Brush("StrongBorder"), 1.2) { DashStyle = new DashStyle([3, 3], 0) },
                 new Rect(.6, .6, Math.Max(0, ActualWidth - 1.2), Math.Max(0, ActualHeight - 1.2)), IsOpen ? 5 : 3, IsOpen ? 5 : 3);
     }
@@ -83,19 +85,14 @@ public sealed class GameSpine : FrameworkElement
         dc.Pop();
     }
 
-    private void DrawCover(DrawingContext dc, LibraryGameItem game, Rect bounds, bool away, double dpi)
+    private void DrawCover(DrawingContext dc, LibraryGameItem game, Rect bounds, bool away, bool empty, double dpi)
     {
-        if (away) dc.DrawRectangle(StatisticsDrawing.Brush("Sidebar"), null, bounds);
+        if (empty) dc.DrawRectangle(StatisticsDrawing.Brush("Sidebar"), null, bounds);
         else dc.DrawRectangle(game.Palette.Spine, null, bounds);
-        if (game.CoverArtwork is { Width: > 0, Height: > 0 } cover)
-        {
-            if (away) dc.PushOpacity(.3);
-            DrawImage(dc, cover, bounds, .5);
-            if (away) dc.Pop();
-        }
+        if (game.CoverArtwork is { Width: > 0, Height: > 0 } cover) DrawImage(dc, cover, bounds, .5);
         else
         {
-            var title = Horizontal(game.Name, 18, away ? StatisticsDrawing.Brush("Muted") : Brushes.White, dpi);
+            var title = Horizontal(game.Name, 18, empty ? StatisticsDrawing.Brush("Muted") : Brushes.White, dpi);
             title.MaxTextWidth = Math.Max(20, bounds.Width - 28); title.MaxTextHeight = Math.Max(20, bounds.Height - 60); title.Trimming = TextTrimming.CharacterEllipsis;
             dc.DrawText(title, new Point(14, 14));
         }
@@ -104,26 +101,27 @@ public sealed class GameSpine : FrameworkElement
     }
 
     private static readonly Brush RunningSurface = ConsoleModeVisuals.Brush("#17352A"), RunningInk = ConsoleModeVisuals.Brush("#A9ECC5"),
-        SpineInk = ConsoleModeVisuals.Brush("#F6F6F3"), Light = ConsoleModeVisuals.Brush("#33FFFFFF"), Shade = ConsoleModeVisuals.Brush("#4D000000");
+        SpineInk = ConsoleModeVisuals.Brush("#F6F6F3"), Light = ConsoleModeVisuals.Brush("#33FFFFFF"), Shade = ConsoleModeVisuals.Brush("#4D000000"), Resting = ConsoleModeVisuals.Brush("#59000000");
 
     /// <summary>Art always keeps this much of the top clear; lettering gets the rest and gives back what it does not use.</summary>
     private const double ClearArt = 62, Footer = 27, Blend = 34;
 
-    private void DrawSpine(DrawingContext dc, LibraryGameItem game, Rect bounds, bool away, double dpi)
+    private void DrawSpine(DrawingContext dc, LibraryGameItem game, Rect bounds, bool away, bool empty, double dpi)
     {
-        var ink = away ? StatisticsDrawing.Brush("Muted") : SpineInk;
+        var ink = empty ? StatisticsDrawing.Brush("Muted") : SpineInk;
         var wide = bounds.Width > 54;
         var size = wide ? 15d : 13;
         var footer = game.Hours >= .5 ? Footer : 10;
-        var cover = away ? null : game.CoverArtwork is { Width: > 0, Height: > 0 } image ? image : null;
+        var cover = game.CoverArtwork is { Width: > 0, Height: > 0 } image ? image : null;
         // Without art the title starts at the top like on a cloth-bound book.
         var room = new Size(Math.Max(0, bounds.Width - 6), Math.Max(0, bounds.Height - footer - (cover is null ? 14 : ClearArt)));
         var length = Math.Min(room.Height, VerticalTitle.Measure(game.Name, room, size, dpi, wide) + 2);
         var top = cover is null ? 14 : bounds.Height - footer - length;
-        if (!away)
+        if (!empty)
         {
             dc.DrawRectangle(game.Palette.Spine, null, bounds);
             if (cover is not null) DrawStrip(dc, game, cover, bounds, top);
+            if (away) dc.DrawRectangle(Resting, null, bounds);
             dc.DrawRectangle(Light, null, new Rect(0, 0, 1, bounds.Height));
             dc.DrawRectangle(Shade, null, new Rect(bounds.Width - 1, 0, 1, bounds.Height));
             if (game.IsRunning) dc.DrawRectangle(ConsoleModeVisuals.Brush("#6FE0A0"), null, new Rect(0, bounds.Height - 4, bounds.Width, 4));
