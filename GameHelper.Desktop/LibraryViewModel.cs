@@ -184,12 +184,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
     /// <summary>A running ordinary game stays one click away on every page; a private one is shown only inside its collection.</summary>
     public LibraryGameItem? RunningGame => _games.FirstOrDefault(game => game.IsRunning && (!game.SavedAdult || InAdultCollection));
     public bool HasRunningGame => RunningGame is not null;
-    /// <summary>What to offer first, regardless of the current filter: the running game, else the last one that can still start.</summary>
-    public LibraryGameItem? FeaturedGame => InAdultCollection ? null : RunningGame
-        ?? _games.Where(game => !game.SavedAdult && !game.CannotStart && game.LastPlayedAt is not null).MaxBy(game => game.LastPlayedAt);
-    public bool HasFeaturedGame => FeaturedGame is not null;
     internal LibraryGameItem? FindOrdinaryGame(string key) => _gameIndex.TryGetValue(key, out var game) && !game.SavedAdult ? game : null;
-    public string FeaturedCaption => RunningGame is not null ? "正在玩" : "接着玩";
     private DashboardDay[] _weekSource = [];
     internal IReadOnlyList<PlayDay> WeekDays { get; private set; } = [];
     public string WeekTotal => WeekDays.Count == 0 ? "这七天" : $"这七天 {StatisticsViewModel.Duration(WeekDays.Sum(day => day.Minutes))}";
@@ -505,7 +500,7 @@ public sealed class LibraryViewModel : ObservableState, IDisposable
 
     private void RefreshEmptyPresentation()
     {
-        foreach (var property in new[] { nameof(ContinueGame), nameof(HasContinueGame), nameof(RunningGame), nameof(HasRunningGame), nameof(FeaturedGame), nameof(HasFeaturedGame), nameof(FeaturedCaption), nameof(IsCatalogEmpty), nameof(EmptyTitle), nameof(EmptyDescription), nameof(EmptyActionLabel) }) Changed(property);
+        foreach (var property in new[] { nameof(ContinueGame), nameof(HasContinueGame), nameof(RunningGame), nameof(HasRunningGame), nameof(IsCatalogEmpty), nameof(EmptyTitle), nameof(EmptyDescription), nameof(EmptyActionLabel) }) Changed(property);
     }
 
     public async Task RefreshAsync(bool discardDrafts = false)

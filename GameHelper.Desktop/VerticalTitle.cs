@@ -53,14 +53,26 @@ internal static class VerticalTitle
         return columns;
     }
 
+    private static readonly Typeface Face = new(new FontFamily("Segoe UI, Microsoft YaHei UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    private static FormattedText Letter(string value, double size, Brush brush, double pixelsPerDip) =>
+        new(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Face, size, brush, pixelsPerDip);
+    private static double LengthOf(Token token, double size, double pixelsPerDip) =>
+        token.Upright ? size * 1.12 : Letter(token.Text, size, Brushes.White, pixelsPerDip).WidthIncludingTrailingWhitespace;
+    private static IReadOnlyList<Column> Arrange(string title, Size room, double size, double pixelsPerDip, bool wrap) =>
+        Layout(Tokenize(title.Trim()), token => LengthOf(token, size, pixelsPerDip), room.Height, wrap ? Math.Clamp((int)(room.Width / (size * 1.28)), 1, 3) : 1);
+
+    /// <summary>Height the lettering really uses inside <paramref name="room"/>, so the rest can show the cover.</summary>
+    internal static double Measure(string title, Size room, double size, double pixelsPerDip, bool wrap) =>
+        Arrange(title, room, size, pixelsPerDip, wrap).Select(column => column.Trimmed ? room.Height
+            : Math.Min(room.Height, column.Tokens.Sum(token => LengthOf(token, size, pixelsPerDip)))).DefaultIfEmpty(0).Max();
+
     internal static void Draw(DrawingContext dc, string title, Rect bounds, double size, Brush brush, double pixelsPerDip, bool wrap)
     {
         if (bounds.Width < 6 || bounds.Height < size) return;
-        var typeface = new Typeface(new FontFamily("Segoe UI, Microsoft YaHei UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
-        FormattedText Text(string value) => new(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, typeface, size, brush, pixelsPerDip);
+        FormattedText Text(string value) => Letter(value, size, brush, pixelsPerDip);
         var line = size * 1.28;
-        double Length(Token token) => token.Upright ? size * 1.12 : Text(token.Text).WidthIncludingTrailingWhitespace;
-        var columns = Layout(Tokenize(title.Trim()), Length, bounds.Height, wrap ? Math.Clamp((int)(bounds.Width / line), 1, 3) : 1);
+        double Length(Token token) => LengthOf(token, size, pixelsPerDip);
+        var columns = Arrange(title, bounds.Size, size, pixelsPerDip, wrap);
         var x = bounds.Left + (bounds.Width + columns.Count * line) / 2 - line;
         dc.PushClip(new RectangleGeometry(bounds));
         foreach (var column in columns)

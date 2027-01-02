@@ -91,6 +91,29 @@ public sealed class DesktopShelfTests
     }
 
     [Fact]
+    public void VeilKeepsSpineLetteringReadableOverAnyCoverBrightness()
+    {
+        for (var hue = 0; hue < 360; hue += 30)
+            foreach (var veil in new[] { .1, .5, .9 }.Select(light => new GamePalette(light, .2, hue).Veil.Color))
+                for (var grey = 0; grey <= 255; grey += 15)
+                {
+                    var tone = (byte)grey;
+                    var opacity = SpineArt.VeilFor(SpineArt.Luminance(tone, tone, tone), veil);
+                    byte Mix(byte ground) => (byte)Math.Round(tone * (1 - opacity) + ground * opacity);
+                    Assert.True(Contrast(Color.FromRgb(Mix(veil.R), Mix(veil.G), Mix(veil.B)), Color.FromRgb(0xF6, 0xF6, 0xF3)) >= 4.5, $"hue {hue}, grey {grey}");
+                }
+    }
+
+    [Fact]
+    public void ShortTitlesLeaveMoreOfTheCoverClear()
+    {
+        var room = new Size(26, 120);
+        var brief = VerticalTitle.Measure("破晓传说", room, 13, 1, false);
+        Assert.InRange(brief, 40, 80);
+        Assert.Equal(room.Height, VerticalTitle.Measure("一个长到无论如何都放不进书脊的游戏名字", room, 13, 1, false));
+    }
+
+    [Fact]
     public void PaletteFollowsTheDominantPosterColourAndLeavesGreyAlone()
     {
         static BitmapSource Solid(byte red, byte green, byte blue)

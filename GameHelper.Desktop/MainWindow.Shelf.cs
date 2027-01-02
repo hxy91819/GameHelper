@@ -37,7 +37,7 @@ public partial class MainWindow
     private void ArrangeShelf()
     {
         _model.ArrangeShelf(View.Sort, View.Sort == "recent" && _layout != "list" && string.IsNullOrWhiteSpace(_model.Search));
-        NowRow.Visibility = string.IsNullOrWhiteSpace(_model.Search) && !_model.InAdultCollection ? Visibility.Visible : Visibility.Collapsed;
+        WeekPanel.Visibility = string.IsNullOrWhiteSpace(_model.Search) && !_model.InAdultCollection ? Visibility.Visible : Visibility.Collapsed;
         UpdateShelfTools();
     }
     private void UpdateShelfTools()
@@ -196,19 +196,10 @@ public partial class MainWindow
         _model.Selected = game;
         Dispatcher.BeginInvoke(new Action(() => GameList.ScrollIntoView(game)), DispatcherPriority.Loaded);
     }
-    private void OnFeatured(object sender, MouseButtonEventArgs e)
-    {
-        if (Ancestor<Button>(e.OriginalSource) is null && _model.FeaturedGame is { } game) { Reveal(game); ShowDetails(true); }
-    }
     private void OnRunningChip(object sender, RoutedEventArgs e) { if (_model.RunningGame is { } game) { Reveal(game); ShowDetails(true); } }
     private void OnWeekGame(object? sender, string key)
     {
         if (_model.FindOrdinaryGame(key) is { } game) { Reveal(game); ShowDetails(true); }
-    }
-    private void OnContinue(object sender, RoutedEventArgs e)
-    {
-        if (_model.FeaturedGame is not { } game) return;
-        Reveal(game); LaunchSelected();
     }
     private async void OnFocusGame(object sender, RoutedEventArgs e) { if (_model.Selected is { IsRunning: true } game) await _model.FocusGameAsync(game); }
     private async void OnStopGame(object sender, RoutedEventArgs e)

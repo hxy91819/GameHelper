@@ -144,7 +144,7 @@ internal sealed class MainWindowSnapshot(MainWindow window, LibraryViewModel mod
 
     private void CaptureGeometry(string path)
     {
-        var controls = new FrameworkElement[] { window.LibraryNav, window.StatisticsNav, window.LibraryPage, window.HeroPanel, window.DetailCard, window.SearchBox, window.GameList, window.StatisticsPage };
+        var controls = new FrameworkElement[] { window.LibraryNav, window.StatisticsNav, window.LibraryPage, window.WeekPanel, window.DetailCard, window.SearchBox, window.GameList, window.StatisticsPage };
         var geometry = controls.Where(control => control.IsVisible).Select(control =>
         {
             var position = control.TranslatePoint(new Point(), window);

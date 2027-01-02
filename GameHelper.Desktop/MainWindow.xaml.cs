@@ -78,8 +78,8 @@ public partial class MainWindow : Window
     public double SearchWidth { get => (double)GetValue(SearchWidthProperty); set => SetValue(SearchWidthProperty, value); }
     public static readonly DependencyProperty ChipNameWidthProperty = DependencyProperty.Register(nameof(ChipNameWidth), typeof(double), typeof(MainWindow), new PropertyMetadata(220d));
     public double ChipNameWidth { get => (double)GetValue(ChipNameWidthProperty); set => SetValue(ChipNameWidthProperty, value); }
-    public static readonly DependencyProperty WeekWidthProperty = DependencyProperty.Register(nameof(WeekWidth), typeof(GridLength), typeof(MainWindow), new PropertyMetadata(new GridLength(290)));
-    public GridLength WeekWidth { get => (GridLength)GetValue(WeekWidthProperty); set => SetValue(WeekWidthProperty, value); }
+    public static readonly DependencyProperty WeekWidthProperty = DependencyProperty.Register(nameof(WeekWidth), typeof(double), typeof(MainWindow), new PropertyMetadata(290d));
+    public double WeekWidth { get => (double)GetValue(WeekWidthProperty); set => SetValue(WeekWidthProperty, value); }
     public static readonly DependencyProperty GenreColumnProperty = DependencyProperty.Register(nameof(GenreColumn), typeof(GridLength), typeof(MainWindow), new PropertyMetadata(new GridLength(150)));
     public GridLength GenreColumn { get => (GridLength)GetValue(GenreColumnProperty); set => SetValue(GenreColumnProperty, value); }
     public static readonly DependencyProperty TimeColumnProperty = DependencyProperty.Register(nameof(TimeColumn), typeof(GridLength), typeof(MainWindow), new PropertyMetadata(new GridLength(160)));
@@ -100,7 +100,7 @@ public partial class MainWindow : Window
         if (GameList.ActualWidth <= 0) return;
         var shelf = GameList.ActualWidth;
         CardColumns = CardColumnsFor(shelf);
-        WeekWidth = new GridLength(shelf < 700 ? 230 : 290);
+        WeekWidth = shelf < 700 ? 210 : 290;
         // The list gives up genres first, then the time bars, so names and switches always stay readable.
         GenreColumn = new GridLength(shelf < 800 ? 0 : 150); TimeColumn = new GridLength(shelf < 680 ? 58 : 160);
         ListNameWidth = Math.Max(90, shelf - 20 - 40 - GenreColumn.Value - TimeColumn.Value - 88 - 58 - 92 - 100);

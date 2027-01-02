@@ -11,7 +11,7 @@ GameHelper 是一个面向 Windows 玩家的游戏启动器与桌面助手。WPF
 
 每次功能或修复交付都会更新本机发布目录并在后台重启监控，检查运行权限、ETW 和游戏库通信。WPF 是日常入口；ConsoleHost 保留后台监控与显式 CLI，不带参数启动会打开 WPF 游戏库。部署步骤见[验证与部署工作流](docs/guides/verify-and-deploy-workflow.md)。
 
-游戏库有书脊、封面和清单三种书架：书脊越厚代表玩得越久，清单可直接切换 HDR 与 DS4Windows。已不在本机的游戏保留记录并明确标记，重新安装或指定新位置后即可启动。顶部展示接着玩的游戏和最近七天，右侧详情可收起。支持 Steam 类型、手动修正、右键菜单和键盘浏览。档案用封面颜色呈现一年的游玩日历，并提供趋势、时段分布、排行和手帐。详见[游戏库](docs/guides/game-library.md)与[游玩档案](docs/guides/playtime-dashboard.md)。
+游戏库有书脊、封面和清单三种书架：书脊越厚代表玩得越久，清单可直接切换 HDR 与 DS4Windows。已不在本机的游戏保留记录并明确标记，重新安装或指定新位置后即可启动。书架上方展示最近七天各游戏的时长，右侧详情可收起。支持 Steam 类型、手动修正、右键菜单和键盘浏览。档案用封面颜色呈现一年的游玩日历，并提供趋势、时段分布、排行和手帐。详见[游戏库](docs/guides/game-library.md)与[游玩档案](docs/guides/playtime-dashboard.md)。
 
 ## 快速开始
 

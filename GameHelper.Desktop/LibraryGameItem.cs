@@ -183,6 +183,7 @@ public sealed class LibraryGameItem : ObservableState
     public string? RunningClock => IsRunning ? _runningElapsed ?? "正在计时" : null;
     internal double Hours => _minutes / 60d;
     internal long Minutes => _minutes;
+    internal SpineArt? SpineArt { get; private set; }
     internal double SpineWidth => GameSpine.WidthFor(_minutes);
     public double ListBarWidth => Math.Clamp(_minutes / 60d * .9, _minutes > 0 ? 2 : 0, 90);
     public string SpineTip => $"{Name}\n{(_minutes > 0 ? StatisticsViewModel.Duration(_minutes) : "还没玩过")}{(CannotStart ? "\n" + PresenceLabel : "")}";
@@ -294,8 +295,10 @@ public sealed class LibraryGameItem : ObservableState
         try
         {
             var artwork = await posters.LoadAsync(DataKey, Executable, Target, cancellationToken, refresh);
-            var palette = artwork.IsCover ? await Task.Run(() => GamePalette.FromPoster(artwork.Image), cancellationToken) : null;
+            var (palette, spineArt) = artwork.IsCover
+                ? await Task.Run(() => (GamePalette.FromPoster(artwork.Image), SpineArt.FromPoster(artwork.Image)), cancellationToken) : (null, null);
             if (cancellationToken.IsCancellationRequested || version != _artworkVersion) return;
+            SpineArt = spineArt;
             Artwork = artwork.Image;
             ArtworkIsCover = artwork.IsCover; Changed(nameof(CoverArtwork));
             Palette = palette ?? GamePalette.Fallback(DataKey);
@@ -314,7 +317,7 @@ public sealed class LibraryGameItem : ObservableState
     internal void CarryArtwork(LibraryGameItem previous)
     {
         _artwork = previous._artwork; _artworkIsCover = previous._artworkIsCover; _posterStatus = previous._posterStatus;
-        _bannerArtwork = previous._bannerArtwork; _detailArtwork = previous._detailArtwork; _palette = previous._palette;
+        _bannerArtwork = previous._bannerArtwork; _detailArtwork = previous._detailArtwork; _palette = previous._palette; SpineArt = previous.SpineArt;
         _runningElapsed = _runningStartedAt == previous._runningStartedAt ? previous._runningElapsed : null;
         if (_controller == new ControllerSupport()) _controller = previous._controller;
     }

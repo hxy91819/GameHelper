@@ -106,27 +106,29 @@ public sealed class GameSpine : FrameworkElement
     private static readonly Brush RunningSurface = ConsoleModeVisuals.Brush("#17352A"), RunningInk = ConsoleModeVisuals.Brush("#A9ECC5"),
         SpineInk = ConsoleModeVisuals.Brush("#F6F6F3"), Light = ConsoleModeVisuals.Brush("#33FFFFFF"), Shade = ConsoleModeVisuals.Brush("#4D000000");
 
+    /// <summary>Art always keeps this much of the top clear; lettering gets the rest and gives back what it does not use.</summary>
+    private const double ClearArt = 62, Footer = 27, Blend = 34;
+
     private void DrawSpine(DrawingContext dc, LibraryGameItem game, Rect bounds, bool away, double dpi)
     {
-        // Long names borrow space from the art band, never from the lettering size.
-        var band = game.Name.Length > 9 ? 40d : 54d;
         var ink = away ? StatisticsDrawing.Brush("Muted") : SpineInk;
+        var wide = bounds.Width > 54;
+        var size = wide ? 15d : 13;
+        var footer = game.Hours >= .5 ? Footer : 10;
+        var cover = away ? null : game.CoverArtwork is { Width: > 0, Height: > 0 } image ? image : null;
+        // Without art the title starts at the top like on a cloth-bound book.
+        var room = new Size(Math.Max(0, bounds.Width - 6), Math.Max(0, bounds.Height - footer - (cover is null ? 14 : ClearArt)));
+        var length = Math.Min(room.Height, VerticalTitle.Measure(game.Name, room, size, dpi, wide) + 2);
+        var top = cover is null ? 14 : bounds.Height - footer - length;
         if (!away)
         {
             dc.DrawRectangle(game.Palette.Spine, null, bounds);
-            if (game.CoverArtwork is { Width: > 0, Height: > 0 } cover)
-            {
-                dc.PushOpacityMask(Fade);
-                DrawImage(dc, cover, new Rect(0, 0, bounds.Width, band), .4);
-                dc.Pop();
-            }
+            if (cover is not null) DrawStrip(dc, game, cover, bounds, top);
             dc.DrawRectangle(Light, null, new Rect(0, 0, 1, bounds.Height));
             dc.DrawRectangle(Shade, null, new Rect(bounds.Width - 1, 0, 1, bounds.Height));
             if (game.IsRunning) dc.DrawRectangle(ConsoleModeVisuals.Brush("#6FE0A0"), null, new Rect(0, bounds.Height - 4, bounds.Width, 4));
         }
-        var top = away ? 14 : band + 6;
-        var wide = bounds.Width > 54;
-        VerticalTitle.Draw(dc, game.Name, new Rect(3, top, bounds.Width - 6, Math.Max(0, bounds.Height - top - 27)), wide ? 15 : 13, ink, dpi, wide);
+        VerticalTitle.Draw(dc, game.Name, new Rect(3, top, room.Width, cover is null ? room.Height : length), size, ink, dpi, wide);
         if (game.Hours >= .5)
         {
             var hours = new FormattedText(Math.Round(game.Hours).ToString(CultureInfo.CurrentCulture), CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
@@ -135,11 +137,21 @@ public sealed class GameSpine : FrameworkElement
         }
     }
 
-    private static readonly Brush Fade = CreateFade();
-    private static Brush CreateFade()
+    /// <summary>The cover runs the full height of the book; a veil in its own hue deepens just enough behind the lettering.</summary>
+    private static void DrawStrip(DrawingContext dc, LibraryGameItem game, ImageSource cover, Rect bounds, double lettering)
     {
-        var brush = new LinearGradientBrush(new GradientStopCollection { new(Colors.Black, .5), new(Colors.Transparent, 1) }, 90);
-        brush.Freeze(); return brush;
+        var scale = Math.Max(bounds.Width / cover.Width, bounds.Height / cover.Height);
+        double width = cover.Width * scale, height = cover.Height * scale, share = Math.Min(1, bounds.Width / width);
+        dc.DrawImage(cover, new Rect((bounds.Width - width) / 2, (bounds.Height - height) / 2, width, height));
+        var veil = game.Palette.Veil.Color;
+        var edge = Math.Clamp((lettering - 4) / bounds.Height, .01, 1);
+        var opacity = game.SpineArt?.VeilFor(share, edge, veil) ?? .9;
+        var clear = Color.FromArgb(0, veil.R, veil.G, veil.B);
+        // One brush across the whole book: separate fills would leave a visible seam at fractional scaling.
+        var brush = new LinearGradientBrush(new GradientStopCollection
+        { new(clear, Math.Max(0, edge - Blend / bounds.Height)), new(Color.FromArgb((byte)Math.Round(opacity * 255), veil.R, veil.G, veil.B), edge) }, 90);
+        brush.Freeze();
+        dc.DrawRectangle(brush, null, bounds);
     }
 
     private static FormattedText Horizontal(string text, double size, Brush brush, double dpi) => new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,

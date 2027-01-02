@@ -14,11 +14,14 @@ internal sealed class GamePalette
         _light = Math.Clamp(light, 0, 1); _chroma = Math.Clamp(chroma, 0, MaximumChroma); _hue = hue;
         // Spine lettering is always near-white, so the cover lightness is capped for contrast.
         Spine = Frozen(Oklch(Math.Min(.5, _light * .55 + .13), _chroma * .85, _hue));
+        Veil = Frozen(Oklch(Math.Min(.3, _light * .25 + .1), _chroma * .6, _hue));
         Mark = Frozen(Oklch(_light * .45 + .32, _chroma, _hue));
     }
 
     /// <summary>Book cloth behind near-white lettering.</summary>
     internal SolidColorBrush Spine { get; }
+    /// <summary>Deep tint of the same hue laid over poster art behind lettering.</summary>
+    internal SolidColorBrush Veil { get; }
     /// <summary>Flat data colour for bars and calendar days on either theme.</summary>
     internal SolidColorBrush Mark { get; }
     internal Color Accent(bool lightTheme) => lightTheme
